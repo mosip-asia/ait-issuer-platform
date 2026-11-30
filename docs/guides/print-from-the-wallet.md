@@ -103,7 +103,7 @@ What it proves:
 - with the version folder taken away the print fails, and nothing prints in its place: `PASS template fetch (missing): with ait-transcript/v1 taken away the print fails: Mimoto answered 500 application/json: {"response":null,"errors":[{"errorCode":"RESIDENT-APP-028","errorMessage":"argument \"content\" is null"}]}`;
 - with the folder put back, its own template prints again.
 
-A run that is stopped or killed leaves nothing to fix: the next one puts the version folder back, and first moves whatever it finds there to `deploy/<installation>/print-check-saved/`, saying so. One check runs at a time in a checkout.
+A killed run leaves nothing to fix: the next one puts the version folder back, and first moves whatever it finds there to `deploy/<installation>/print-check-saved/`, saying so. One check runs at a time in a checkout.
 
 For its run the check also publishes a test copy of the checkout's credential files (`deploy/<installation>/certify/credentials/`) to the local stack. In the copy it sets a made-up Thai `notes`; everything else is the file's own. When it ends it republishes the checkout's files and recreates Certify. Two consequences:
 
@@ -349,7 +349,6 @@ Thas proves the Wallet's print here; Jo sets it up on dev and decides how. These
 
 ### 1. The image
 
-
 Run `ghcr.io/mosip-asia/ait-mimoto` where a plain Mimoto would run `injistack/mimoto:0.21.0`, with the same configuration and ports and the files of item 2. It pulls without a login. A release publishes `ait-mimoto:<tag>`, since `scripts/build.sh` builds it beside `ait-certify`: CI (`.github/workflows/ci.yml`) builds and pushes the images on a `v*` tag, or on a manual dispatch, tagged with the tag or branch name.
 
 **No published image has all three changes yet.** `:latest` is published from commit `454e95e`, which has the first change only: not `SecureUberspector` and strict references (item 6), and not the manifest (item 9). The first release cut after this work reaches `dev` publishes `ait-mimoto:<that tag>` with all three, beside `ait-renderer:<that tag>` (item 7). Cutting that release is Thas's action; dev runs that tag.
@@ -406,7 +405,7 @@ CONFIG_SERVER_FILE_STORAGE_URI=<VDR>/templates/
 
 With the trailing `/`. It overrides `config.server.file.storage.uri` in the bootstrap file, and `spring.cloud.config.uri` and `mosip.kernel.xsdstorage-uri` follow it, so Mimoto reads the version folders (item 9) and the files in step 2 from the VDR. The Background's address is under it too: Mimoto joins this address, the credential configuration id, the version and the path the manifest gives. Template-sync's `VDR_BASE_URL` plays no part in finding them: it rewrites the local addresses in the credential files. Mimoto fetches the manifest and the template at every print and keeps neither, so one replaced on the VDR prints at the next print with no restart. The one exception is a changed `#macro` body (section 4).
 
-**Proven on the local stack (2026-11-30):** with the bootstrap file pointing at an address that serves nothing, Mimoto exits at startup, asking for `nothing-here/mosip-cbeff.xsd`. With the same file and the variable set, every file Mimoto fetches for a print comes from `/templates/`, the manifest and the template among them, and the print check passes. With the variable spelled `http://vdr.localhost/templates/./`, `$backgroundImage` is `http://vdr.localhost/templates/./ait-transcript/v1/background.png`.
+**Proven on the local stack (2026-11-30):** with the bootstrap file pointing at an address that serves nothing, Mimoto exits at startup, asking for `nothing-here/mosip-cbeff.xsd`. With the same file and the variable set, Mimoto asks `/templates/` for the manifest, the template, the issuers list and the schema, asks `/nothing-here/` for nothing, and the print check passes. With the variable spelled `http://vdr.localhost/templates/./`, `$backgroundImage` is `http://vdr.localhost/templates/./ait-transcript/v1/background.png`.
 
 **Where to see it working:** the VDR's access log after a print (`docker compose logs vdr`) shows Mimoto's `GET /templates/ait-transcript/v1/manifest.json` and the template it names, each 200, beside `mimoto-issuers-config.json` and `mosip-cbeff.xsd`. Once the variable is set, `compose exec mimoto printenv CONFIG_SERVER_FILE_STORAGE_URI` prints it.
 
@@ -427,7 +426,6 @@ On dev, serve `/templates/` with no cache (`Cache-Control: no-cache`), or a few 
 ### Where Mimoto looks for the template and the Background
 
 In the credential configuration's version folder, under the address in item 3: `<VDR>/templates/<credential configuration id>/v1/manifest.json`, then the template and the Background that manifest names. Nowhere else: not under a name at the top of `/templates/`, and not in the credential file. Item 9 is the layout, and how a deployment places the files is its own choice.
-
 
 ### 6. `ait-mimoto` runs templates with `SecureUberspector` and strict references
 
@@ -456,7 +454,7 @@ VC Lab previews through its own service, the renderer (`src/renderer/README.md`,
 
 - **Image:** `ghcr.io/mosip-asia/ait-renderer:<tag>`, built from `docker/Dockerfile.renderer` by `scripts/build.sh` beside the other images. **It has never been published**, so no tag exists yet, and whether it pulls without a login is unchecked (a new GHCR package can start private). The release in item 1 publishes it, under the tag dev deploys.
 - **It must exist before dev starts VC Lab.** CD runs `scripts/deploy.sh <installation> --tag <tag>`, which pulls with `--ignore-pull-failures` and then starts the stack. `compose.yaml` gives the renderer a `build:` from `src/renderer`, which CD's sparse checkout (`deploy/<installation>`, `deploy/base`, `scripts`, `docker`) doesn't hold, and VC Lab `depends_on` the renderer. So without `ait-renderer:<that tag>` on GHCR, starting VC Lab on dev fails.
-- **Which Compose file:** VC Lab and the renderer are defined only in the root `compose.yaml`, which also `include`s every modular file (database, Certify, Verify, web Wallet, trust, Traefik). Dev's `COMPOSE_FILE` as `.env.example` and `compose.traefik-tls.yaml` show it is the modular list without `compose.yaml`, so it starts neither. Adding `compose.yaml` to that list (or using `compose.yaml:compose.traefik-tls.yaml`) starts both, and also the trust services, `vdr` and `vcga`, which that list leaves out (checked with `docker compose config --services`, 2026-11-30). Which form dev uses is Jo's call.
+- **Which Compose file:** VC Lab and the renderer are defined only in the root `compose.yaml`, which also `include`s every modular file (database, Certify, Verify, web Wallet, trust, Traefik). Dev's `COMPOSE_FILE` as `compose.traefik-tls.yaml` and the [day-0 guide](./day-0-deployment.md) show it is the modular list without `compose.yaml`, so it starts neither. Adding `compose.yaml` to that list (or using `compose.yaml:compose.traefik-tls.yaml`) starts both, and also the trust services, `vdr` and `vcga`, which that list leaves out (checked with `docker compose config --services`, 2026-11-30). Which form dev uses is Jo's call.
 - **Port:** 8080 inside the container: `compose.yaml`'s `RENDERER_URL` (`http://renderer:8080`) and the renderer's healthcheck both name 8080, so keep it. No host port and no Traefik route: only VC Lab calls it.
 - **Environment:** none. No secrets, no volumes, no database. VC Lab finds it through its own `RENDERER_URL`, the one variable `compose.yaml` gives VC Lab; VC Lab reads nothing else from its environment but `PORT` and `HOST`, and mounts none of the Installation's folders.
 - **Network:** one network marked `internal: true`, shared with VC Lab alone (`renderer-network` in `compose.yaml`, `vc-stack-renderer-net` when the project is `vc-stack`). VC Lab joins it and the project's default network; the renderer joins only it, so it has no route out and nothing but VC Lab reaches it. Because VC Lab is on two networks, its label `traefik.docker.network=${COMPOSE_PROJECT_NAME}_default` tells Traefik which one to reach it on: on dev, Traefik has to be on that network, or the label has to name Traefik's.
