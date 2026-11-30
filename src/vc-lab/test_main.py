@@ -15,6 +15,7 @@ import io
 import json
 import struct
 import os
+import re
 import sys
 import tempfile
 import zipfile
@@ -127,13 +128,13 @@ def _zip_files(zip_bytes: bytes) -> dict[str, bytes]:
         return {name: z.read(name) for name in z.namelist()}
 
 
-# What the dashboard asks Export Package for, with the VDR address as a person types it (trailing slash and all).
-EXPORT = {"config_id": "example-record", "version": "v1", "vdr_address": "https://vdr.example.org/"}
+# What the dashboard asks Export Package for.
+EXPORT = {"config_id": "example-record", "version": "v1"}
 PACKAGE_DIR = "vdr/templates/example-record/v1"
 
 
 def _export(files: dict[str, tuple[str, bytes]], **params: str):
-    """Export Package: the set as the dashboard holds it, plus the config id, the version and the VDR address."""
+    """Export Package: the set as the dashboard holds it, plus the config id and the version."""
     return client.post("/api/package/export", files=files, data={**EXPORT, **params})
 
 
@@ -153,7 +154,7 @@ LOCAL_TEMPLATE = TEMPLATE.replace("</body>", '<img src="http://cdn.localhost/log
                                   '<link href="http://vdr.localhost/fonts/f.css"/></body>')
 LOCAL_CREDENTIAL = {**CREDENTIAL, "display": [{**CREDENTIAL["display"][0],
                                                "logo": {"url": "http://cdn.localhost/logo.png"},
-                                               "background_image": {"uri": "http://vdr.localhost/old/background.png"}}]}
+                                               "background_image": {"uri": "http://vdr.localhost/assets/card.png"}}]}
 
 
 def _png(width: int = 40, height: int = 60, color: tuple[int, int, int] = (200, 30, 30)) -> bytes:
@@ -283,6 +284,11 @@ def test_health_and_dashboard() -> None:
     assert "quick view" in page.text, "the HTML is named as the quick view"
 
 
+def test_the_dashboard_asks_export_for_the_config_id_and_the_version_only() -> None:
+    fields = re.findall(r'<input id="(\w+)"', client.get("/").text)
+    assert fields == ["configId", "version"], fields
+
+
 def test_the_server_keeps_no_set() -> None:
     """The set lives in the browser: no endpoint holds, lists or hands back a set."""
     _export(_set())
@@ -342,53 +348,58 @@ def test_export_package_lays_the_files_out_as_the_vdr_and_certify_take_them() ->
 
     assert zipped[f"{PACKAGE_DIR}/template.html"] == LOCAL_TEMPLATE.encode(), "the template, byte for byte"
 
-    credential = json.loads(zipped["certify/credentials/example-record.json"])
-    assert credential["display"][0]["logo"] == {"url": "http://cdn.localhost/logo.png"}, "local addresses stay"
-    assert credential["display"][0]["background_image"]["uri"] == \
-        "http://vdr.localhost/templates/example-record/v1/background.png"
-    assert credential["vc_template"] == CREDENTIAL["vc_template"], "only the Background's address changes"
+    assert zipped["certify/credentials/example-record.json"] == _json(LOCAL_CREDENTIAL), "and so the credential file"
 
     assert json.loads(zipped["sample/sample.json"]) == SAMPLE, "the sample goes as it is"
 
 
-def test_the_manifest_names_the_config_the_version_the_vdr_and_each_component_with_its_role() -> None:
-    manifest = json.loads(_zip_files(_export(_set(background=("background.png", _png()))).content)
-                          [f"{PACKAGE_DIR}/manifest.json"])
-    assert manifest["credentialConfigId"] == "example-record" and manifest["version"] == "v1"
-    assert manifest["vdrAddress"] == "https://vdr.example.org", "as exported, without the trailing slash"
-    assert manifest["components"] == [
-        {"role": "template", "path": f"{PACKAGE_DIR}/template.html", "deploy": True},
-        {"role": "background", "path": f"{PACKAGE_DIR}/background.png", "deploy": True},
-        {"role": "credential", "path": "certify/credentials/example-record.json", "deploy": True},
-        {"role": "sample", "path": "sample/sample.json", "deploy": False},
-    ]
+def test_the_manifest_says_where_the_template_and_the_background_are_and_nothing_else() -> None:
+    shape = {"format": "vc-lab-package", "formatVersion": 1, "credentialConfigId": "example-record", "version": "v1"}
+    for case, files, background in (("with a Background", _set(background=("paper.png", _png())), "background.png"),
+                                    ("without one", _set(), None)):
+        zipped = _zip_files(_export(files).content)
+        manifest = json.loads(zipped[f"{PACKAGE_DIR}/manifest.json"])
+        assert manifest == {**shape, "components": {"template": "template.html", "background": background}}, case
+        assert (f"{PACKAGE_DIR}/background.png" in zipped) == (background is not None), case
+    other = {**CREDENTIAL, "credential_config_key_id": "a-2-b"}
+    zipped = _zip_files(_export(_set(credential=("c.json", _json(other))), config_id="a-2-b", version="v10").content)
+    manifest = json.loads(zipped["vdr/templates/a-2-b/v10/manifest.json"])
+    assert (manifest["credentialConfigId"], manifest["version"]) == ("a-2-b", "v10")
 
 
-def test_export_without_a_background_writes_none_and_leaves_the_credential_files_address() -> None:
-    files = _set(credential=("record.json", _json(LOCAL_CREDENTIAL)))
-    zipped = _zip_files(_export(files).content)
-    assert f"{PACKAGE_DIR}/background.png" not in zipped
-    credential = json.loads(zipped["certify/credentials/example-record.json"])
-    assert credential["display"][0]["background_image"]["uri"] == "http://vdr.localhost/old/background.png", \
-        "as it was"
-    manifest = json.loads(zipped[f"{PACKAGE_DIR}/manifest.json"])
-    assert [c["role"] for c in manifest["components"]] == ["template", "credential", "sample"]
-    bare = json.loads(_zip_files(_export(_set()).content)["certify/credentials/example-record.json"])
-    assert bare["display"] == CREDENTIAL["display"], "no display[0].background_image invented"
+def test_the_credential_file_comes_out_byte_for_byte_whatever_its_background_image_holds() -> None:
+    """Its background_image is the wallet's card picture, not the Background: an export writes and removes nothing."""
+    values = [{"uri": uri, "alt_text": "card"} for uri in (
+        "http://vdr.localhost/assets/AIT_globe.png",
+        "http://vdr.localhost/templates/example-record/v1/background.png",
+        "http://vdr.localhost/templates/example-record/v7/background.png",
+        "https://vdr.example.org/templates/example-record/v1/background.png")]
+    displays = [[{**CREDENTIAL["display"][0], "background_image": value}]
+                for value in (*values, {}, None, "old.png", 3, ["x"])]
+    for display in (*displays, CREDENTIAL["display"], []):
+        # Laid out as nobody would write it, so a file parsed and written again would differ.
+        data = b"\xef\xbb\xbf" + json.dumps({**CREDENTIAL, "display": display}, indent=7).encode() + b"\r\n\r\n"
+        for case, background in (("with a Background", ("background.png", _png())), ("without one", None)):
+            res = _export(_set(credential=("c.json", data), background=background))
+            assert res.status_code == 200, (case, display, res.text)
+            assert _zip_files(res.content)["certify/credentials/example-record.json"] == data, (case, display)
 
 
-def test_the_backgrounds_address_goes_into_the_credential_file_and_a_templates_addresses_stay_as_they_are() -> None:
-    """The Package holds background.png under <config id>/<version>, and the credential file names it there: the
-    Wallet fills $backgroundImage from display[0].background_image.uri. A template's addresses are not the Background's."""
-    template = TEMPLATE.replace("</body>", '<img src="http://vdr.localhost/templates/example-record/background.png"/>'
-                                '<img src="http://vdr.localhost/templates/a/b/background.png"/></body>')
-    files = _set(template=("record.html", template.encode()), background=("background.png", _png()))
-    zipped = _zip_files(_export(files, version="v2").content)
-    exported = zipped["vdr/templates/example-record/v2/template.html"].decode()
-    assert exported == template, "as uploaded"
-    credential = json.loads(zipped["certify/credentials/example-record.json"])
-    assert credential["display"][0]["background_image"]["uri"] == \
-        "http://vdr.localhost/templates/example-record/v2/background.png"
+def test_a_bad_config_id_or_version_answers_400_with_the_reason() -> None:
+    """Refused as given: a leading or trailing space is not stripped."""
+    ids = ["", " ", " example-record", "example-record ", "example-record\n", "Example-Record", "example_record",
+           "example--record", "-example", "example-", "../example", "example/record", "ตัวอย่าง"]
+    versions = ["", " ", " v1", "v1 ", "v1\n", "1", "v", "v0", "v01", "V1", "v1.2", "v1/draft", "..", "../x y", "v1\u0661"]
+    for field, name, values in (("config_id", "credential configuration id", ids), ("version", "version", versions)):
+        for value in values:
+            key = value if field == "config_id" else EXPORT["config_id"]  # so it isn't the key check that refuses
+            credential = ("c.json", _json({**CREDENTIAL, "credential_config_key_id": key}))
+            res = _export(_set(credential=credential), **{field: value})
+            assert res.status_code == 400, (field, value, res.status_code)
+            assert name in res.json()["detail"] and repr(value) in res.json()["detail"], (field, value, res.text)
+        missing = {k: v for k, v in EXPORT.items() if k != field}
+        res = client.post("/api/package/export", files=_set(), data=missing)
+        assert res.status_code == 400 and name in res.json()["detail"], (field, "not sent", res.text)
 
 
 def test_the_config_id_must_be_the_credential_files_key() -> None:
@@ -408,54 +419,6 @@ def test_the_sample_is_always_sample_json() -> None:
     assert _read_set(package)["sample"] == ("sample.json", _json(SAMPLE))
 
 
-def test_a_background_image_that_is_not_an_object_is_replaced_by_the_address() -> None:
-    for value in (None, "old.png", 3, ["x"]):
-        credential = {**CREDENTIAL, "display": [{**CREDENTIAL["display"][0], "background_image": value}]}
-        res = _export(_set(credential=("c.json", _json(credential)), background=("background.png", _png())))
-        assert res.status_code == 200, (value, res.text)
-        written = json.loads(_zip_files(res.content)["certify/credentials/example-record.json"])
-        assert written["display"][0]["background_image"] == {
-            "uri": "http://vdr.localhost/templates/example-record/v1/background.png"}, value
-
-
-def test_a_removed_background_leaves_no_stale_address_in_the_next_export() -> None:
-    """Export with a Background, load it, remove the Background, export as v2: the credential file names no Background."""
-    first = _export(_set(background=("background.png", _png()))).content
-    loaded = _read_set(first)
-    del loaded["background"]
-    zipped = _zip_files(_export(loaded, version="v2").content)
-    assert "vdr/templates/example-record/v2/background.png" not in zipped
-    credential = json.loads(zipped["certify/credentials/example-record.json"])
-    assert credential["display"] == CREDENTIAL["display"], "no background_image left behind"
-
-    other_keys = {**CREDENTIAL, "display": [{**CREDENTIAL["display"][0], "background_image": {
-        "uri": "http://vdr.localhost/templates/example-record/v7/background.png", "alt_text": "paper"}}]}
-    written = json.loads(_zip_files(_export(_set(credential=("c.json", _json(other_keys)))).content)
-                         ["certify/credentials/example-record.json"])
-    assert written["display"][0]["background_image"] == {"alt_text": "paper"}, "only the fixed path's uri goes"
-
-
-def test_an_address_that_is_not_the_fixed_path_survives_an_export_without_a_background() -> None:
-    """The hackathon credential files' background_image.uri is a card image, not a Background: it stays."""
-    for uri in ("http://vdr.localhost/assets/AIT_globe.png",
-                "http://vdr.localhost/templates/other-record/v1/background.png",
-                "https://vdr.example.org/templates/example-record/v1/background.png",
-                "http://vdr.localhost/templates/example-record/v1/background.png?v=2"):
-        credential = {**CREDENTIAL, "display": [{**CREDENTIAL["display"][0], "background_image": {"uri": uri}}]}
-        zipped = _zip_files(_export(_set(credential=("c.json", _json(credential)))).content)
-        assert json.loads(zipped["certify/credentials/example-record.json"]) == credential, uri
-
-
-
-def test_export_asks_for_a_config_id_a_version_and_an_address() -> None:
-    for case, params in {"no config id": {"config_id": ""}, "no version": {"version": " "},
-                         "no VDR address": {"vdr_address": ""}, "an address that is no URL": {"vdr_address": "vdr"}}.items():
-        res = _export(_set(), **params)
-        assert res.status_code == 400 and isinstance(res.json()["detail"], str), (case, res.status_code)
-    res = client.post("/api/package/export", files=_set(), data={"config_id": "x"})
-    assert res.status_code == 400, "version and address are asked for"
-
-
 def test_a_package_reads_back_as_the_set_it_holds() -> None:
     paper = _png()
     files = _set(template=("record.html", LOCAL_TEMPLATE.encode()), credential=("record.json", _json(LOCAL_CREDENTIAL)),
@@ -463,22 +426,15 @@ def test_a_package_reads_back_as_the_set_it_holds() -> None:
     package = _export(files).content
     res = _read(package)
     assert res.status_code == 200, res.text
-    assert res.json()["export"] == {"configId": "example-record", "version": "v1",
-                                    "vdrAddress": "https://vdr.example.org"}, "to pre-fill the next export"
+    assert res.json()["export"] == {"configId": "example-record", "version": "v1"}, "to pre-fill the next export"
     got = _read_set(package)
     assert sorted(got) == ["background", "credential", "sample", "template"]
     assert got["background"] == ("background.png", paper)
     assert got["sample"] == ("sample.json", _json(SAMPLE))
     assert got["template"] == ("template.html", LOCAL_TEMPLATE.encode()), "as exported, with no replacement"
-    zipped = _zip_files(package)
-    assert got["credential"] == ("example-record.json", zipped["certify/credentials/example-record.json"])
-    credential = json.loads(got["credential"][1])
-    assert credential["display"][0]["logo"] == {"url": "http://cdn.localhost/logo.png"}
-    assert credential["display"][0]["background_image"]["uri"] == \
-        "http://vdr.localhost/templates/example-record/v1/background.png"
-    assert credential["vc_template"] == CREDENTIAL["vc_template"]
+    assert got["credential"] == ("example-record.json", _json(LOCAL_CREDENTIAL)), "byte for byte"
     # What was read exports to the same Package: the round trip is stable.
-    again = _export(got, config_id="example-record", version="v1", vdr_address="https://vdr.example.org").content
+    again = _export(got).content
     assert _zip_files(again) == _zip_files(package)
 
 
@@ -487,36 +443,104 @@ def test_a_package_without_a_background_reads_back_without_one() -> None:
     assert sorted(got) == ["credential", "sample", "template"]
 
 
-def test_read_package_accepts_only_the_exported_layout() -> None:
+def _moved(package: bytes) -> bytes:
+    """The Package after its template and its Background were renamed and moved, in the zip and in its manifest."""
+    members = _zip_files(package)
+    manifest = json.loads(members.pop(f"{PACKAGE_DIR}/manifest.json"))
+    manifest["components"] = {"template": "a/b-2/front_page.html", "background": "paper/2026/with-seal.png"}
+    members[f"{PACKAGE_DIR}/a/b-2/front_page.html"] = members.pop(f"{PACKAGE_DIR}/template.html")
+    members[f"{PACKAGE_DIR}/paper/2026/with-seal.png"] = members.pop(f"{PACKAGE_DIR}/background.png")
+    return _zip_of({**members, f"{PACKAGE_DIR}/manifest.json": _json(manifest)})
+
+
+def test_load_reads_files_renamed_and_moved_into_subfolders() -> None:
+    files = _set(template=("record.html", LOCAL_TEMPLATE.encode()), background=("background.png", _png()))
+    got = _read_set(_moved(_export(files).content))
+    assert {slot: data for slot, (_, data) in got.items()} == {slot: data for slot, (_, data) in files.items()}
+    assert got["template"][0] == "front_page.html" and got["background"][0] == "with-seal.png"
+    res = _read(_moved(_export(files).content))
+    assert res.json()["export"] == {"configId": "example-record", "version": "v1"}
+
+
+def test_load_refuses_anything_else_with_the_cause() -> None:
     good = _zip_files(_export(_set(background=("background.png", _png()))).content)
+    at, shape = f"{PACKAGE_DIR}/manifest.json", json.loads(good[f"{PACKAGE_DIR}/manifest.json"])
+    credential_path = "certify/credentials/example-record.json"
 
-    def broken(**changes: bytes | None) -> bytes:
-        members = {**good, **changes}
-        return _zip_of({name: data for name, data in members.items() if data is not None})
+    def package(**changes: bytes | None) -> bytes:
+        """The good Package with a member added, replaced or (None) taken away."""
+        return _zip_of({name: data for name, data in {**good, **changes}.items() if data is not None})
 
-    cases = {
-        "not a zip": b"not a zip",
-        "no files": _empty_zip(),
-        "no manifest": broken(**{f"{PACKAGE_DIR}/manifest.json": None}),
-        "manifest not JSON": broken(**{f"{PACKAGE_DIR}/manifest.json": b"{oops"}),
-        "template missing": broken(**{f"{PACKAGE_DIR}/template.html": None}),
-        "credential file missing": broken(**{"certify/credentials/example-record.json": None}),
-        "sample missing": broken(**{"sample/sample.json": None}),
-        "a sample under another name": _zip_of({**{n: d for n, d in good.items() if n != "sample/sample.json"},
-            "sample/other.json": good["sample/sample.json"],
-            f"{PACKAGE_DIR}/manifest.json": good[f"{PACKAGE_DIR}/manifest.json"].replace(b"sample/sample.json", b"sample/other.json")}),
-        "a Background the manifest does not list": broken(**{f"{PACKAGE_DIR}/manifest.json": json.dumps(
-            {**json.loads(good[f"{PACKAGE_DIR}/manifest.json"]), "components": [
-                c for c in json.loads(good[f"{PACKAGE_DIR}/manifest.json"])["components"]
-                if c["role"] != "background"]}).encode()}),
-        "a file the manifest does not list": broken(**{"notes/readme.txt": b"hi"}),
-        "a bundle from the old Download": _zip_of({"template/record.html": b"<p/>"}),
-        "a credential file without a vc_template": broken(**{"certify/credentials/example-record.json": b"{}"}),
+    def manifest(**changes: object) -> bytes:
+        return package(**{at: _json({**shape, **changes})})
+
+    def components(**changes: object) -> bytes:
+        return manifest(components={**shape["components"], **changes})
+
+    def without(key: str) -> bytes:
+        return package(**{at: _json({k: v for k, v in shape.items() if k != key})})
+
+    old_list = [{"role": "template", "path": f"{PACKAGE_DIR}/template.html", "deploy": True},
+                {"role": "background", "path": f"{PACKAGE_DIR}/background.png", "deploy": True},
+                {"role": "credential", "path": credential_path, "deploy": True},
+                {"role": "sample", "path": "sample/sample.json", "deploy": False}]
+    cases: dict[str, tuple[bytes, str]] = {
+        "not a zip": (b"not a zip", "not a zip"),
+        "no files": (_empty_zip(), "manifest.json"),
+        "a bundle from the old Download": (_zip_of({"template/record.html": b"<p/>"}), "manifest.json"),
+        "no manifest": (package(**{at: None}), "manifest.json"),
+        "two manifests": (package(**{"vdr/templates/example-record/v2/manifest.json": good[at]}), "one manifest.json"),
+        "a manifest that is not JSON": (package(**{at: b"{oops"}), "not JSON"),
+        "a manifest with a byte order mark": (package(**{at: b"\xef\xbb\xbf" + good[at]}), "not JSON"),
+        "a manifest that is a list": (package(**{at: b"[]"}), "must be an object"),
+        "the old list-shaped manifest": (manifest(components=old_list, extra="https://vdr.example.org"),
+                                         "components must be an object"),
+        "another format": (manifest(format="zip"), "format"),
+        "a later formatVersion": (manifest(formatVersion=2), "formatVersion"),
+        "true for a formatVersion": (manifest(formatVersion=True), "formatVersion"),
+        "no formatVersion": (without("formatVersion"), "formatVersion"),
+        "no components": (without("components"), "components"),
+        "no version": (without("version"), "version"),
+        "a key the shape lacks": (manifest(note="hi"), "note"),
+        "no background key": (manifest(components={"template": "template.html"}), "template and background"),
+        "a component the shape lacks": (components(font="font.html"), "font"),
+        "no template": (components(template=None), "template"),
+        "a path that is no text": (components(background=3), "background"),
+        "an empty Background path": (components(background=""), "background"),
+        "a bad config id": (manifest(credentialConfigId="Example Record"), "'Example Record'"),
+        "a config id that is no text": (manifest(credentialConfigId=3), "credentialConfigId"),
+        "a bad version": (manifest(version="1"), "'1'"),
+        "another version than its folder's": (manifest(version="v2"), "v2"),
+        "another config id than its folder's": (manifest(credentialConfigId="other-record"), "other-record"),
+        "a path with ..": (components(template="../v2/template.html"), "holds '..'"),
+        "a path with .. inside": (components(background="a/../background.png"), "holds '..'"),
+        "a path with a space": (components(template="my template.html"), "holds a space"),
+        "a path with a leading space": (components(template=" template.html"), "holds a space"),
+        "a path with a trailing space": (components(background="background.png "), "holds a space"),
+        "a path with a line break": (components(background="background.png\n"), "holds a space"),
+        "an address": (components(template="http://vdr.localhost/templates/a/v1/template.html"), "is an address"),
+        "an address without a scheme": (components(background="//vdr.example/background.png"), "is an address"),
+        "an absolute path": (components(template="/template.html"), "'/template.html'"),
+        "a path with a capital": (components(template="Template.html"), "'Template.html'"),
+        "a backslash": (components(template="a\\template.html"), "template.html'"),
+        "a template that is no .html": (components(template="template.png"), "in .html"),
+        "a Background that is no .png": (components(background="background.html"), "in .png"),
+        "a Background the manifest does not list": (components(background=None), "background.png"),
+        "a file the manifest does not list": (package(**{"notes/readme.txt": b"hi"}), "notes/readme.txt"),
+        "a file in the folder the manifest does not list": (package(**{f"{PACKAGE_DIR}/logo.png": b"hi"}), "logo.png"),
+        "another credential file": (package(**{"certify/credentials/other.json": b"{}"}), "certify/credentials/other.json"),
+        "a listed template that is missing": (package(**{f"{PACKAGE_DIR}/template.html": None}), "template.html"),
+        "a listed Background that is missing": (package(**{f"{PACKAGE_DIR}/background.png": None}), "background.png"),
+        "no credential file": (package(**{credential_path: None}), credential_path),
+        "no sample": (package(**{"sample/sample.json": None}), "sample/sample.json"),
+        "a sample under another name": (package(**{"sample/sample.json": None, "sample/other.json": b"{}"}), "sample/"),
+        "a credential file without a vc_template": (package(**{credential_path: b"{}"}), "vc_template"),
+        "a Background that is no PNG": (package(**{f"{PACKAGE_DIR}/background.png": b"hi"}), "background.png"),
     }
-    for case, package in cases.items():
-        res = _read(package)
+    for case, (zipped, cause) in cases.items():
+        res = _read(zipped)
         assert res.status_code == 400, (case, res.status_code, res.text)
-        assert isinstance(res.json()["detail"], str) and res.json()["detail"], case
+        assert isinstance(res.json()["detail"], str) and cause in res.json()["detail"], (case, res.json())
 
 
 def test_rejects_wrong_files() -> None:
@@ -691,26 +715,6 @@ def test_a_background_that_is_not_a_pdf_png_or_jpeg_answers_400_with_the_reason(
     assert "PDF, PNG or JPEG" in _background("notes.txt", b"hello").json()["detail"]
     assert client.post("/api/background", files={"template": ("t.html", b"<p>")}).status_code == 400
     assert client.post("/api/background", files={}).status_code == 400
-
-
-def test_a_package_keeps_local_addresses_whatever_the_vdr_address() -> None:
-    """A Package is Installation-neutral (ADR 0003): its template and credential file keep http://vdr.localhost and
-    http://cdn.localhost, the VDR address is a label in the manifest only, and a read-back gives the same files."""
-    files = _set(template=("record.html", LOCAL_TEMPLATE.encode()), credential=("record.json", _json(LOCAL_CREDENTIAL)))
-    for vdr in ("https://vdr.example.org", "http://vdr.localhost:8088", "http://vdr"):
-        res = _export(files, vdr_address=vdr)
-        assert res.status_code == 200, (vdr, res.text)
-        zipped = _zip_files(res.content)
-        template = zipped[f"{PACKAGE_DIR}/template.html"]
-        credential = zipped["certify/credentials/example-record.json"]
-        assert template == LOCAL_TEMPLATE.encode(), vdr
-        assert b"http://cdn.localhost/logo.png" in template and b"http://vdr.localhost/fonts/f.css" in template
-        display = json.loads(credential)["display"][0]
-        assert display["logo"] == {"url": "http://cdn.localhost/logo.png"}, vdr
-        assert display["background_image"] == {"uri": "http://vdr.localhost/old/background.png"}, vdr
-        assert json.loads(zipped[f"{PACKAGE_DIR}/manifest.json"])["vdrAddress"] == vdr
-        back = _read_set(res.content)
-        assert back["template"][1] == template and back["credential"][1] == credential, (vdr, "no replacement on Load")
 
 
 def test_the_quick_view_is_the_renderers_html_as_it_is() -> None:
@@ -979,7 +983,7 @@ def test_a_vc_template_naming_a_key_the_sample_lacks_answers_422() -> bool:
 # Over the whole page, whatever the @page margin (20 mm here); a zero-height box, so it takes no room in the flow.
 _PAPER = "width: 210mm; height: 297mm; margin: -20mm 0 0 -20mm"
 DRAWS_BACKGROUND = _with_body(f'<div style="height: 0"><img src="$!backgroundImage" style="{_PAPER}"/></div>')
-# The address the Wallet fetches the Background from once an organisation has put it on its VDR.
+# Where the Wallet fetches the Background from once an organisation has put it on its VDR.
 VDR_BACKGROUND = "http://vdr.localhost/templates/example-record/v1/background.png"
 
 
@@ -1027,29 +1031,29 @@ def test_after_remove_background_the_template_previews_on_plain_paper() -> bool:
     return True
 
 
-def test_the_guides_credential_file_with_a_background_address_previews_on_plain_paper_without_one() -> bool:
-    """docs/guides/print-from-the-wallet.md sets display[0].background_image.uri and draws $backgroundImage when it
-    is set. Without a Background in the set, $backgroundImage is empty, not that address (which the renderer refuses)."""
-    name = "test_the_guides_credential_file_with_a_background_address_previews_on_plain_paper_without_one"
+def test_a_credential_file_with_a_card_picture_previews_on_plain_paper_without_a_background() -> bool:
+    """display[0].background_image is the wallet's card picture. Without a Background in the set, $backgroundImage is
+    empty, not that address (which the renderer refuses to load), so the usual #if around it draws nothing."""
+    name = "test_a_credential_file_with_a_card_picture_previews_on_plain_paper_without_a_background"
     if _skip_without_renderer(name):
         return False
     display = [{**CREDENTIAL["display"][0], "background_image": {"uri": VDR_BACKGROUND}}]
     credential = ("record.json", _json({**CREDENTIAL, "display": display}))
-    guide = _with_body('#if($backgroundImage && $backgroundImage != "")<img src="$backgroundImage"/>#end')
-    plain = _set(template=("record.html", guide), credential=credential)
+    usual = _with_body('#if($backgroundImage && $backgroundImage != "")<img src="$backgroundImage"/>#end')
+    plain = _set(template=("record.html", usual), credential=credential)
     for path in ("/preview", "/preview.pdf"):
         res = _post(path, plain)
         assert res.status_code == 200, (path, res.text[:200])
     assert _images(_pages(plain)[0]) == [], "plain paper"
-    with_paper = _set(template=("record.html", guide), credential=credential, background=("background.png", _png(40, 60)))
+    with_paper = _set(template=("record.html", usual), credential=credential, background=("background.png", _png(40, 60)))
     assert [i.size for i in _images(_pages(with_paper)[0])] == [(40, 60)], "the uploaded Background, not the address"
     return True
 
 
-def test_a_template_that_loads_the_background_by_its_vdr_address_answers_422_naming_it() -> bool:
+def test_a_template_that_loads_the_background_by_its_address_answers_422_naming_it() -> bool:
     """The renderer serves no address, the Background's included: a template draws it with $backgroundImage. Every
     form of the address is refused alike, with a Background loaded or not."""
-    if _skip_without_renderer("test_a_template_that_loads_the_background_by_its_vdr_address_answers_422_naming_it"):
+    if _skip_without_renderer("test_a_template_that_loads_the_background_by_its_address_answers_422_naming_it"):
         return False
     addresses = [VDR_BACKGROUND, "http://vdr.localhost/templates/background.png",
                  "http://vdr.localhost/templates/a(1)/background.png", "http://vdr.localhost/templates/my folder/background.png",
@@ -1071,16 +1075,17 @@ def test_a_loaded_package_previews_the_same_as_the_original() -> bool:
         return False
     original = _set(template=("record.html", DRAWS_BACKGROUND), credential=("record.json", _json(LOCAL_CREDENTIAL)),
                     background=("background.png", _png(40, 60)))
-    loaded = _read_set(_export(original).content)
-    for path in ("/preview", "/preview.pdf"):
-        assert _post(path, loaded).status_code == 200, path
-    assert _post("/preview", loaded).text == _post("/preview", original).text, "the quick views match"
-    mine, theirs = _pages(original), _pages(loaded)
-    assert len(mine) == len(theirs) == 2
-    for a, b in zip(mine, theirs):
-        assert a.extract_text() == b.extract_text()
-    assert [i.size for i in _images(theirs[0])] == [i.size for i in _images(mine[0])] == [(40, 60)], \
-        "the Background, from $backgroundImage again"
+    package = _export(original).content
+    for case, loaded in (("as exported", _read_set(package)), ("renamed and moved", _read_set(_moved(package)))):
+        for path in ("/preview", "/preview.pdf"):
+            assert _post(path, loaded).status_code == 200, (case, path)
+        assert _post("/preview", loaded).text == _post("/preview", original).text, (case, "the quick views match")
+        mine, theirs = _pages(original), _pages(loaded)
+        assert len(mine) == len(theirs) == 2, case
+        for a, b in zip(mine, theirs):
+            assert a.extract_text() == b.extract_text(), case
+        assert [i.size for i in _images(theirs[0])] == [i.size for i in _images(mine[0])] == [(40, 60)], \
+            (case, "the Background, from $backgroundImage again")
     return True
 
 
@@ -1096,23 +1101,21 @@ def main() -> None:
     before = _snapshot()
     tests: list[Callable[[], object]] = [
         test_health_and_dashboard,
+        test_the_dashboard_asks_export_for_the_config_id_and_the_version_only,
         test_the_server_keeps_no_set,
         test_every_call_asks_for_what_it_was_not_sent,
         test_download_and_the_bundle_are_gone,
         test_two_visitors_each_get_their_own_package,
         test_export_package_lays_the_files_out_as_the_vdr_and_certify_take_them,
-        test_the_manifest_names_the_config_the_version_the_vdr_and_each_component_with_its_role,
-        test_export_without_a_background_writes_none_and_leaves_the_credential_files_address,
-        test_the_backgrounds_address_goes_into_the_credential_file_and_a_templates_addresses_stay_as_they_are,
+        test_the_manifest_says_where_the_template_and_the_background_are_and_nothing_else,
+        test_the_credential_file_comes_out_byte_for_byte_whatever_its_background_image_holds,
+        test_a_bad_config_id_or_version_answers_400_with_the_reason,
         test_the_config_id_must_be_the_credential_files_key,
         test_the_sample_is_always_sample_json,
-        test_a_background_image_that_is_not_an_object_is_replaced_by_the_address,
-        test_a_removed_background_leaves_no_stale_address_in_the_next_export,
-        test_an_address_that_is_not_the_fixed_path_survives_an_export_without_a_background,
-        test_export_asks_for_a_config_id_a_version_and_an_address,
         test_a_package_reads_back_as_the_set_it_holds,
         test_a_package_without_a_background_reads_back_without_one,
-        test_read_package_accepts_only_the_exported_layout,
+        test_load_reads_files_renamed_and_moved_into_subfolders,
+        test_load_refuses_anything_else_with_the_cause,
         test_rejects_wrong_files,
         test_a_request_over_20_mb_is_refused,
         test_one_visitors_slow_render_does_not_block_another,
@@ -1125,7 +1128,6 @@ def main() -> None:
         test_a_pdf_background_draws_its_signature_field,
         test_a_cmyk_jpeg_background_is_converted_through_its_profile_and_carries_none,
         test_a_background_that_is_not_a_pdf_png_or_jpeg_answers_400_with_the_reason,
-        test_a_package_keeps_local_addresses_whatever_the_vdr_address,
         test_the_quick_view_is_the_renderers_html_as_it_is,
         test_a_pdf_background_with_bytes_before_the_header_is_still_a_pdf,
         test_a_png_or_jpeg_whose_metadata_mentions_a_pdf_is_still_an_image,
@@ -1145,8 +1147,8 @@ def main() -> None:
         test_a_template_that_draws_the_background_shows_it_in_the_pdf_and_the_quick_view,
         test_a_pdf_background_prints_upright_under_the_record,
         test_after_remove_background_the_template_previews_on_plain_paper,
-        test_the_guides_credential_file_with_a_background_address_previews_on_plain_paper_without_one,
-        test_a_template_that_loads_the_background_by_its_vdr_address_answers_422_naming_it,
+        test_a_credential_file_with_a_card_picture_previews_on_plain_paper_without_a_background,
+        test_a_template_that_loads_the_background_by_its_address_answers_422_naming_it,
         test_a_loaded_package_previews_the_same_as_the_original,
     ]
     passed = skipped = 0

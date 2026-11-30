@@ -49,11 +49,15 @@ public final class RendererServer {
     /**
      * POST /render's body. record is the Adapter's answer as text, read as the plugin reads it; vcTemplate is the credential file's vc_template as the
      * text template-sync stores for Certify; credentialFile is Certify's credential file, as VC Lab holds it;
-     * backgroundImage is the Background as a PNG data URI, "" for none, or null for the credential file's own address; output is "pdf" (the default) or "html", the
-     * evaluated template that the PDF would be printed from.
+     * backgroundImage is the Background as a PNG data URI, "" for none, and a null or missing one becomes ""; output is
+     * "pdf" (the default) or "html", the evaluated template that the PDF would be printed from.
      */
     record RenderRequest(String template, String record, String vcTemplate, JsonNode credentialFile,
-                         String backgroundImage, String locale, String output) {}
+                         String backgroundImage, String locale, String output) {
+        RenderRequest {
+            backgroundImage = backgroundImage == null ? "" : backgroundImage;
+        }
+    }
 
     public static void main(String[] args) throws IOException {
         int port = Integer.parseInt(System.getenv().getOrDefault("PORT", "8080"));
