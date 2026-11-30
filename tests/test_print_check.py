@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import types
 from pathlib import Path
 
@@ -322,6 +325,136 @@ def test_a_dot_env_without_installation_or_compose_file_fails_early_naming_the_k
             run = subprocess.run([bash, "scripts/print-check.sh"], cwd=tmp, capture_output=True, text=True)
         out = run.stdout + run.stderr
         assert run.returncode == 1 and "FAIL setup" in out and f"{key} is not set in .env" in out, (key, run.returncode, out)
+
+
+# Stands for docker, curl, python3 and sleep: notes every call in calls.log, hangs where the test says (HANG, a part of
+# the call), and otherwise lets the script get as far as its print check, which fails.
+_STAND_IN = r"""#!/bin/bash
+call="${0##*/} $*"
+printf '%s\n' "${call//$'\n'/ }" >> calls.log
+[[ -n ${HANG:-} && $call == *"$HANG"* ]] && { echo > hanging; exec "$REAL_SLEEP" 60; }
+case "$call" in
+  python3*) exec "$REAL_PYTHON" "$@" ;;
+  curl*" -o /dev/null "*) exit "${CERTIFY_DOWN:-0}" ;;
+  curl*) echo '{"credential_configurations_supported": {"made-up-id": {}}}' ;;
+  *apt-get*) echo font > deploy/made-up/vdr/templates/print-check/thai-font.ttf ;;
+  *print_check.py*) exit 1 ;;
+esac
+"""
+
+
+class _Checkout:
+    """A scratch checkout with the real scripts/print-check.sh and src/tools/version_folder.py, and nothing real beyond."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        for name in ("scripts/print-check.sh", "src/tools/version_folder.py"):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(REPO_ROOT / name, root / name)
+        inst = root / "deploy" / "made-up"
+        for name, content in {
+            "smoke.json": json.dumps([{"credentialConfig": "made-up-id", "printCheck": True}]),
+            "certify/credentials/made-up-id.json": json.dumps({"vc_template": {"credentialSubject": {}}}),
+            "vdr/templates/made-up-id/v1/manifest.json": "{}",
+        }.items():
+            (inst / name).parent.mkdir(parents=True, exist_ok=True)
+            (inst / name).write_text(content, encoding="utf-8")
+        (root / ".env").write_text("INSTALLATION=made-up\nCOMPOSE_FILE=compose.yaml\n", encoding="utf-8")
+        (root / "bin").mkdir()
+        for name in ("docker", "curl", "python3", "sleep"):
+            (root / "bin" / name).write_text(_STAND_IN, encoding="utf-8")
+            (root / "bin" / name).chmod(0o755)
+
+    def start(self, **env: str) -> subprocess.Popen:
+        return subprocess.Popen(
+            ["bash", "scripts/print-check.sh"], cwd=self.root, text=True, start_new_session=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            env={**os.environ, "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}", "REAL_PYTHON": sys.executable,
+                 "REAL_SLEEP": shutil.which("sleep"), **env})
+
+    def start_and_wait_until_it_hangs(self, at: str, **env: str) -> subprocess.Popen:
+        run = self.start(HANG=at, **env)
+        deadline = time.monotonic() + 30
+        while not (self.root / "hanging").exists():
+            assert run.poll() is None, (at, run.stdout.read())
+            assert time.monotonic() < deadline, f"the script never called {at}"
+            time.sleep(0.02)
+        return run
+
+    def files(self) -> dict[str, tuple[bytes, int]]:
+        return {p.relative_to(self.root).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
+                for p in self.root.rglob("*") if p.is_file()}
+
+
+# What the script calls that can take its time, by a part of the call: each is a point to be killed at.
+_SLOW_CALLS = {"docker rm": {}, "version_folder.py": {}, "compose run": {}, "compose restart": {}, "apt-get": {},
+               "curl -sf http": {}, "curl -sf -o": {}, "sleep 5": {"CERTIFY_DOWN": "1"}, "print_check.py": {},
+               "--force-recreate": {}}
+
+
+def test_a_second_print_check_fails_at_once_and_touches_nothing() -> None:
+    if os.name == "nt":  # the script runs on Linux, and needs fcntl
+        return
+    for at, env in _SLOW_CALLS.items():  # --force-recreate is in finish, so the lock is held to its end
+        with tempfile.TemporaryDirectory() as tmp:
+            checkout = _Checkout(Path(tmp))
+            first = checkout.start_and_wait_until_it_hangs(at, **env)
+            try:
+                (checkout.root / "calls.log").unlink()
+                before = checkout.files()
+                second = checkout.start()
+                out, _ = second.communicate(timeout=30)
+                after = checkout.files()
+                calls = after.pop("calls.log", (b"", 0))[0].decode().splitlines()
+                assert second.returncode == 1, (at, second.returncode, out)
+                assert out == "FAIL setup: another print check is running in this checkout: wait until it ends\n", (at, out)
+                assert after == before, (at, set(after.items()) ^ set(before.items()))
+                assert len(calls) == 1 and "flock" in calls[0], (at, calls)  # the lock attempt and nothing else
+            finally:
+                os.killpg(first.pid, signal.SIGKILL)
+                first.communicate()
+
+
+def test_a_sigkilled_print_check_frees_the_lock_whatever_it_started_is_still_running() -> None:
+    if os.name == "nt":
+        return
+    for at, env in _SLOW_CALLS.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            checkout = _Checkout(Path(tmp))
+            killed = checkout.start_and_wait_until_it_hangs(at, **env)
+            try:
+                os.kill(killed.pid, signal.SIGKILL)  # the script's bash only: what it called hangs on
+                killed.wait()
+                os.killpg(killed.pid, 0)  # raises if nothing of the killed run is left
+                # The next run goes on past the lock, to the put-back, its first step.
+                next_run = checkout.start()
+                out, _ = next_run.communicate(timeout=30)
+                assert "another print check" not in out, (at, out)
+                assert "published a test copy" in out, (at, out)
+            finally:
+                os.killpg(killed.pid, signal.SIGKILL)
+
+
+def test_a_killed_runs_put_back_still_at_work_does_not_run_into_the_next_runs() -> None:
+    """A killed script's put-back goes on without the script's lock, so the put-back command has to wait its turn."""
+    if os.name == "nt":
+        return
+    for attempt in range(30):  # without the wait, at least one of them fails
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = _vf.VersionFolder(Path(tmp) / "templates", "made-up-id", Path(tmp) / "kept")
+            folder.path.mkdir(parents=True)
+            (Path(tmp) / "kept").mkdir()
+            for n in range(40):
+                (folder.path / f"file{n}.png").write_bytes(b"x" * 20000)
+            folder.keep()
+            (folder.path / "print-check.html").write_text("swapped")
+            command = [sys.executable, str(REPO_ROOT / "src" / "tools" / "version_folder.py"),
+                       str(Path(tmp) / "templates"), "made-up-id", str(Path(tmp) / "kept")]
+            both = [subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
+            errors = [p.communicate()[1] for p in both]
+            assert [p.returncode for p in both] == [0, 0], (attempt, errors)
+            assert len(list(folder.path.iterdir())) == 40, (attempt, sorted(p.name for p in folder.path.iterdir()))
+            assert list((Path(tmp) / "kept").iterdir()) == [], attempt
 
 
 if __name__ == "__main__":

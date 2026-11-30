@@ -46,6 +46,11 @@ class VersionFolder:
 
 
 if __name__ == "__main__":
+    import fcntl  # the print check runs on Linux; the class above is imported anywhere
+    import os
+
+    # A SIGKILLed print check's own put-back may still be at work when the next one starts: wait for it to end.
+    fcntl.flock(os.open(sys.argv[3], os.O_RDONLY), fcntl.LOCK_EX)
     folder = VersionFolder(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]))
     if folder.put_back():
         print(f"put the version folder {folder.name} back as it was before an interrupted print check")

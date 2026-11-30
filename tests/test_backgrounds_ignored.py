@@ -69,9 +69,10 @@ def test_a_font_under_the_templates_folder_is_ignored() -> None:
         assert ignored(path), f"git doesn't ignore {path}"
 
 
-def test_the_print_checks_font_folder_and_kept_copy_are_ignored() -> None:
+def test_the_print_checks_font_folder_kept_copy_and_lock_are_ignored() -> None:
     assert ignored(f"{TEMPLATES}/print-check/thai-font.ttf")
     assert ignored("deploy/ait/print-check-kept/ait-transcript/template.html")
+    assert ignored(".print-check.lock")
 
 
 def test_templates_and_brand_assets_are_not_ignored() -> None:

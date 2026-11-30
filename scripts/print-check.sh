@@ -27,6 +27,19 @@ done
 INSTALLATION=$(env_value INSTALLATION)
 IMAGE_TAG=$(env_value IMAGE_TAG)
 INST=deploy/$INSTALLATION
+
+# One print check at a time in this checkout, from here to the end of finish: a second one would end the first one's
+# container and put back a folder the first is still using. The lock is on descriptor 9 of this shell and nothing else
+# (every command that can take its time is started with 9 closed), so it is free once the script is gone, SIGKILL
+# included, though its container may run on: then the next run must get past here and put the folder back.
+# Through Python because not every host has flock(1). The file (git-ignored, not under vdr/) is never deleted: a lock
+# on a deleted file would keep nobody out.
+exec 9>>.print-check.lock
+python3 -c "
+import fcntl, sys
+try: fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError: sys.exit('FAIL setup: another print check is running in this checkout: wait until it ends')"
+
 OUT=$(mktemp -d)
 CERTIFY=http://issuer.localhost
 IMAGE=ghcr.io/mosip-asia/ait-vc:${IMAGE_TAG:-latest}
@@ -50,13 +63,13 @@ THAI_NOTE='ทดสอบภาษาไทย (made-up)'
 compose() { COMPOSE_PATH_SEPARATOR=: COMPOSE_FILE="$(env_value COMPOSE_FILE):compose.mimoto.yaml" docker compose "$@"; }
 quiet() {  # run a command, showing its output only when it fails
   local output
-  output=$("$@" 2>&1) || { echo "$output" >&2; return 1; }
+  output=$(exec 9>&-; "$@" 2>&1) || { echo "$output" >&2; return 1; }
 }
 wait_certify() {
   local i
   for i in $(seq 1 60); do
-    curl -sf -o /dev/null --max-time 5 "$CERTIFY/.well-known/openid-credential-issuer" && return 0
-    sleep 5
+    curl -sf -o /dev/null --max-time 5 "$CERTIFY/.well-known/openid-credential-issuer" 9>&- && return 0
+    sleep 5 9>&-
   done
   echo "print-check: Certify didn't answer within 300s" >&2; return 1
 }
@@ -76,7 +89,7 @@ restore() {  # the committed credential files back into Certify; fails when it c
 put_back() {  # the version folder as it was before the check, whichever run swapped it; does nothing when none has
   mkdir -p "$KEPT" \
     && quiet docker rm -f "$CONTAINER" \
-    && python3 src/tools/version_folder.py "$INST/vdr/templates" "$CREDENTIAL" "$KEPT" \
+    && python3 src/tools/version_folder.py "$INST/vdr/templates" "$CREDENTIAL" "$KEPT" 9>&- \
     && rmdir "$KEPT" && return 0
   echo "print-check: couldn't put the version folder $CREDENTIAL back; its copy is in $KEPT" >&2; return 1
 }
@@ -98,9 +111,9 @@ trap 'exit 130' INT TERM
 # The check publishes a copy of the credential files for the run, and finish puts them back as git has them: the
 # transcript's notes claim becomes a made-up Thai text (vc_template.credentialSubject.notes).
 certify_knows_credential() {  # succeeds when Certify's metadata lists the credential (it is up and knows the id)
-  curl -sf "$CERTIFY/.well-known/openid-credential-issuer" | python3 -c "
+  curl -sf "$CERTIFY/.well-known/openid-credential-issuer" 9>&- | python3 -c "
 import json,sys
-json.load(sys.stdin)['credential_configurations_supported'][sys.argv[1]]" "$CREDENTIAL"
+json.load(sys.stdin)['credential_configurations_supported'][sys.argv[1]]" "$CREDENTIAL" 9>&-
 }
 test_credentials() {
   [[ -z $TEST_CREDENTIALS ]] || return 0
@@ -135,7 +148,7 @@ docker run --rm --user root -v "$PWD/$FONT_DIR:/font" -e "OWNER=$(id -u):$(id -g
   apt-get update -qq >/dev/null && apt-get install -y -qq --no-install-recommends fonts-tlwg-loma-ttf >/dev/null &&
   cp /usr/share/fonts/truetype/tlwg/Loma.ttf /font/thai-font.ttf &&
   cp /usr/share/doc/fonts-tlwg-loma-ttf/copyright /font/thai-font.copyright &&
-  chown -R "$OWNER" /font' >/dev/null \
+  chown -R "$OWNER" /font' >/dev/null 9>&- \
   || { echo "FAIL setup: couldn't take the Thai font from Debian's fonts-tlwg-loma-ttf (is the network up?)" >&2; exit 1; }
 echo "Thai font: $(wc -c < "$FONT_DIR/thai-font.ttf") bytes from Debian's fonts-tlwg-loma-ttf"
 
@@ -155,7 +168,7 @@ docker run --rm --name "$CONTAINER" --user "$(id -u):$(id -g)" \
   -v "$OUT:/out" \
   "ghcr.io/mosip-asia/ait-vc:${IMAGE_TAG:-latest}" \
   python /check/print_check.py --installation /installation --templates /templates --kept /kept \
-    --test-template /check/template.html --out /out --thai-note "$THAI_NOTE" ${1:+--student "$1"} \
+    --test-template /check/template.html --out /out --thai-note "$THAI_NOTE" ${1:+--student "$1"} 9>&- \
   && status=0 || status=$?
 echo "PDFs: $OUT"
 exit "$status"
