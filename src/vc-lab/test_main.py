@@ -285,8 +285,9 @@ def test_health_and_dashboard() -> None:
 
 
 def test_the_dashboard_asks_export_for_the_config_id_and_the_version_only() -> None:
-    fields = re.findall(r'<input id="(\w+)"', client.get("/").text)
-    assert fields == ["configId", "version"], fields
+    inputs = re.findall(r"<input[^>]*>", client.get("/").text)
+    fields = [field for field in inputs if 'type="file"' not in field and 'type="radio"' not in field]
+    assert len(fields) == 2 and 'id="configId"' in fields[0] and 'id="version"' in fields[1], fields
 
 
 def test_the_server_keeps_no_set() -> None:
@@ -533,7 +534,12 @@ def test_load_refuses_anything_else_with_the_cause() -> None:
         "a listed Background that is missing": (package(**{f"{PACKAGE_DIR}/background.png": None}), "background.png"),
         "no credential file": (package(**{credential_path: None}), credential_path),
         "no sample": (package(**{"sample/sample.json": None}), "sample/sample.json"),
-        "a sample under another name": (package(**{"sample/sample.json": None, "sample/other.json": b"{}"}), "sample/"),
+        "a sample under another name": (
+            package(**{"sample/sample.json": None, "sample/my.json": good["sample/sample.json"]}),
+            "the package lacks 'sample/sample.json'"),
+        "a credential file under another name": (
+            package(**{credential_path: None, "certify/credentials/my.json": good[credential_path]}),
+            f"the package lacks '{credential_path}'"),
         "a credential file without a vc_template": (package(**{credential_path: b"{}"}), "vc_template"),
         "a Background that is no PNG": (package(**{f"{PACKAGE_DIR}/background.png": b"hi"}), "background.png"),
     }
@@ -1031,15 +1037,34 @@ def test_after_remove_background_the_template_previews_on_plain_paper() -> bool:
     return True
 
 
+def test_without_a_background_the_plain_if_is_skipped_and_a_bare_reference_fails() -> bool:
+    """No Background is null in the template: #if($backgroundImage) skips it, and drawing it without the #if fails."""
+    if _skip_without_renderer("test_without_a_background_the_plain_if_is_skipped_and_a_bare_reference_fails"):
+        return False
+    template = ("record.html", _with_body('#if($backgroundImage)<img src="$backgroundImage"/>#else<p>Plain paper</p>#end'))
+    for case, background, images in (("without one", {}, []), ("with one", {"background": ("background.png", _png(40, 60))}, [(40, 60)])):
+        files = _set(template=template, **background)
+        quick = _post("/preview", files)
+        assert quick.status_code == 200, (case, quick.text[:200])
+        assert ("Plain paper" in quick.text) == (not images), (case, "the quick view")
+        page = _pages(files)[0]
+        assert [i.size for i in _images(page)] == images, case
+        assert ("Plain paper" in page.extract_text()) == (not images), (case, "the PDF")
+    for path in ("/preview", "/preview.pdf"):
+        res = _post(path, _set(template=("bare.html", _with_body('<img src="$backgroundImage"/>'))))
+        assert res.status_code == 422 and "$backgroundImage" in res.json()["detail"], (path, res.status_code, res.text[:200])
+    return True
+
+
 def test_a_credential_file_with_a_card_picture_previews_on_plain_paper_without_a_background() -> bool:
     """display[0].background_image is the wallet's card picture. Without a Background in the set, $backgroundImage is
-    empty, not that address (which the renderer refuses to load), so the usual #if around it draws nothing."""
+    null, not that address (which the renderer refuses to load), so #if($backgroundImage) draws nothing."""
     name = "test_a_credential_file_with_a_card_picture_previews_on_plain_paper_without_a_background"
     if _skip_without_renderer(name):
         return False
     display = [{**CREDENTIAL["display"][0], "background_image": {"uri": VDR_BACKGROUND}}]
     credential = ("record.json", _json({**CREDENTIAL, "display": display}))
-    usual = _with_body('#if($backgroundImage && $backgroundImage != "")<img src="$backgroundImage"/>#end')
+    usual = _with_body('#if($backgroundImage)<img src="$backgroundImage"/>#end')
     plain = _set(template=("record.html", usual), credential=credential)
     for path in ("/preview", "/preview.pdf"):
         res = _post(path, plain)
@@ -1147,6 +1172,7 @@ def main() -> None:
         test_a_template_that_draws_the_background_shows_it_in_the_pdf_and_the_quick_view,
         test_a_pdf_background_prints_upright_under_the_record,
         test_after_remove_background_the_template_previews_on_plain_paper,
+        test_without_a_background_the_plain_if_is_skipped_and_a_bare_reference_fails,
         test_a_credential_file_with_a_card_picture_previews_on_plain_paper_without_a_background,
         test_a_template_that_loads_the_background_by_its_address_answers_422_naming_it,
         test_a_loaded_package_previews_the_same_as_the_original,
