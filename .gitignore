@@ -33,6 +33,8 @@ deploy/*/vdr/templates/**/*.[wW][oO][fF][fF]2
 deploy/*/vdr/templates/print-check/
 # Its copy of the version folder, for as long as the folder is swapped (src/tools/version_folder.py).
 deploy/*/print-check-kept/
+# What its next run finds in the folder after a killed run; the user's, so never deleted.
+deploy/*/print-check-saved/
 # Held while a print check runs, so a second one doesn't start (scripts/print-check.sh).
 .print-check.lock
 *.p12

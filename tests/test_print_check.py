@@ -7,7 +7,9 @@ Run: python3 tests/test_print_check.py
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -153,30 +155,77 @@ def _run_to_the_kill(v, after: int) -> bool:
     return False
 
 
-def test_the_put_back_after_a_run_killed_at_any_file_operation_leaves_the_folder_as_it_was() -> None:
+def _all_files(folder: Path) -> dict[str, bytes]:
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+def _recover_to_the_kill(v, saved_in: Path, after: int) -> bool:
+    """The next run's first step, killed before its file operation number `after`; whether it was."""
+    _kill_at[:] = [after]
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            v.recover(saved_in)
+    except _Killed:
+        return True
+    finally:
+        _kill_at.clear()
+    return False
+
+
+def test_a_run_and_its_recoverys_kills_at_any_file_operation_leave_the_folder_as_it_was_and_save_what_was_found() -> None:
+    """A run is killed at its operation `after`; the user then changes the folder; the next run's recovery is killed at
+    its operation `then`; the one after that recovers for good."""
     sys.addaudithook(_count_down)
-    # A whole version folder: a Background, files the manifest doesn't name, an empty file and an empty folder.
-    placed = {"manifest.json": b'{"components": {"template": "template.html", "background": "background.png"}}\r\n',
-              "template.html": "<p>ภาษาไทย</p>\r\n".encode(), "background.png": bytes(range(256)),
-              "notes/left here.txt": b"not in the manifest", ".hidden": b""}
-    killed, after = True, 0
+    # A version folder with a Background, a file the manifest doesn't name and an empty folder: small, as every pair of
+    # kills is a run of its own.
+    placed = {"manifest.json": b'{"components": {"template": "template.html", "background": "background.png"}}',
+              "template.html": "<p>ภาษาไทย</p>".encode(), "background.png": bytes(range(256)),
+              "notes/left here.txt": b"not in the manifest"}
+    killed, after, deaths = True, 0, 0
     while killed:
-        with tempfile.TemporaryDirectory() as tmp:
-            templates, kept_in = Path(tmp) / "templates", Path(tmp) / "kept"
-            folder = templates / "made-up-id" / "v1"
-            (folder / "empty").mkdir(parents=True)
-            (folder / "notes").mkdir()
-            kept_in.mkdir()
-            for name, content in placed.items():
-                (folder / name).write_bytes(content)
-            killed = _run_to_the_kill(_vf.VersionFolder(templates, "made-up-id", kept_in), after)
-            _vf.VersionFolder(templates, "made-up-id", kept_in).put_back()  # the next run's first step
-            found = {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
-            assert found == placed, (after, sorted(found))
-            assert (folder / "empty").is_dir(), after
-            assert list(kept_in.iterdir()) == [], after
+        again, then = True, 0
+        while again:
+            with tempfile.TemporaryDirectory() as tmp:
+                templates, kept_in, saved_in = Path(tmp) / "templates", Path(tmp) / "kept", Path(tmp) / "saved"
+                folder = templates / "made-up-id" / "v1"
+                (folder / "empty").mkdir(parents=True)
+                (folder / "notes").mkdir()
+                kept_in.mkdir()
+                (saved_in / "made-up-id-1").mkdir(parents=True)
+                (saved_in / "made-up-id-1" / "earlier.txt").write_bytes(b"saved by an earlier recovery")
+                for name, content in placed.items():
+                    (folder / name).write_bytes(content)
+
+                def at(v=_vf.VersionFolder):  # a new one each time: nothing is remembered across a kill
+                    return v(templates, "made-up-id", kept_in)
+
+                killed = _run_to_the_kill(at(), after)
+                if folder.exists():  # the user's own change
+                    (folder / "mine.txt").write_bytes(b"placed by hand")
+                    (folder / "template.html").write_bytes(b"edited by hand")
+                kept = (kept_in / "made-up-id").exists()  # the state in which the next run has something to put back
+                found = _all_files(folder) if folder.exists() else None
+                again = _recover_to_the_kill(at(), saved_in, then)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    at().recover(saved_in)  # the run after: nothing is left to kill
+
+                where = (after, then)
+                assert _all_files(folder) == (placed if kept else found), (*where, sorted(_all_files(folder)))
+                assert (folder / "empty").is_dir(), where
+                assert list(kept_in.iterdir()) == [], where
+                assert (saved_in / "made-up-id-1" / "earlier.txt").read_bytes() == b"saved by an earlier recovery", where
+                saved = [_all_files(p) for p in saved_in.iterdir() if p.name != "made-up-id-1"]
+                if kept and found is not None:
+                    assert found in saved, (*where, [sorted(s) for s in saved])  # what was found is kept, whole
+                if not kept:
+                    assert saved == [], where  # nothing was put back, so nothing was moved
+                if not again:  # an unkilled recovery saves only what it found
+                    assert saved == ([found] if kept and found is not None else []), (*where, saved)
+                deaths += again
+                again = again and kept  # nothing to put back: the recovery has no operation worth a kill
+            then += 1
         after += 1
-    assert after > 30, after  # it was killed at each of them
+    assert after > 30 and deaths > 300, (after, deaths)  # it was killed at each of them
 
 
 COURSES = [
@@ -338,7 +387,8 @@ case "$call" in
   curl*" -o /dev/null "*) exit "${CERTIFY_DOWN:-0}" ;;
   curl*) echo '{"credential_configurations_supported": {"made-up-id": {}}}' ;;
   *apt-get*) echo font > deploy/made-up/vdr/templates/print-check/thai-font.ttf ;;
-  *print_check.py*) exit 1 ;;
+  *print_check.py*) [[ -z ${SWAP_AND_FAIL:-} ]] || { f=deploy/made-up; cp -r $f/vdr/templates/made-up-id/v1 $f/print-check-kept/made-up-id; echo x > $f/vdr/templates/made-up-id/v1/mine.txt; }
+    exit 1 ;;
 esac
 """
 
@@ -455,6 +505,64 @@ def test_a_killed_runs_put_back_still_at_work_does_not_run_into_the_next_runs() 
             assert [p.returncode for p in both] == [0, 0], (attempt, errors)
             assert len(list(folder.path.iterdir())) == 40, (attempt, sorted(p.name for p in folder.path.iterdir()))
             assert list((Path(tmp) / "kept").iterdir()) == [], attempt
+
+
+def _swapped_by_a_killed_run(checkout: "_Checkout") -> Path:
+    folder = checkout.root / "deploy/made-up/vdr/templates/made-up-id/v1"
+    kept = checkout.root / "deploy/made-up/print-check-kept/made-up-id"
+    shutil.copytree(folder, kept)
+    (folder / "manifest.json").write_text("swapped", encoding="utf-8")
+    (folder / "mine.txt").write_text("placed by hand", encoding="utf-8")
+    return folder
+
+
+def _run_to_the_end(checkout: "_Checkout", **env: str) -> str:
+    out, _ = checkout.start(**env).communicate(timeout=60)
+    return out
+
+
+def test_the_next_runs_first_step_saves_what_it_finds_in_the_folder_and_says_where() -> None:
+    if os.name == "nt":
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        checkout = _Checkout(Path(tmp))
+        folder = _swapped_by_a_killed_run(checkout)
+        out = _run_to_the_end(checkout)
+        place = "deploy/made-up/print-check-saved/made-up-id-1"
+        assert place in out.split("published a test copy")[0], out  # first, and where
+        assert (checkout.root / place / "mine.txt").read_text(encoding="utf-8") == "placed by hand"
+        assert (checkout.root / place / "manifest.json").read_text(encoding="utf-8") == "swapped"
+        assert (folder / "manifest.json").read_text(encoding="utf-8") == "{}", out
+        assert not (folder / "mine.txt").exists()
+
+        _swapped_by_a_killed_run(checkout)  # again: the earlier saved folder stays as it is
+        out = _run_to_the_end(checkout)
+        assert "deploy/made-up/print-check-saved/made-up-id-2" in out, out
+        assert (checkout.root / place / "mine.txt").read_text(encoding="utf-8") == "placed by hand"
+
+        (checkout.root / "deploy/made-up/print-check-kept").mkdir(exist_ok=True)
+        kept = checkout.root / "deploy/made-up/print-check-kept/made-up-id"  # killed while the folder was taken away
+        shutil.copytree(folder, kept)
+        shutil.rmtree(folder)
+        out = _run_to_the_end(checkout)
+        assert "print-check-saved" not in out, out
+        assert (folder / "manifest.json").read_text(encoding="utf-8") == "{}", out
+        assert sorted(p.name for p in (checkout.root / "deploy/made-up/print-check-saved").iterdir()) == \
+            ["made-up-id-1", "made-up-id-2"]
+
+
+def test_the_runs_own_put_back_and_an_unswapped_folder_leave_nothing_behind() -> None:
+    if os.name == "nt":
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        checkout = _Checkout(Path(tmp))
+        out = _run_to_the_end(checkout)
+        assert "print-check-saved" not in out, out
+        out = _run_to_the_end(checkout, SWAP_AND_FAIL="1")  # this run swaps the folder, and fails
+        assert "print-check-saved" not in out, out
+        assert not (checkout.root / "deploy/made-up/print-check-saved").exists(), out
+        assert not (checkout.root / "deploy/made-up/print-check-kept").exists(), out
+        assert not (checkout.root / "deploy/made-up/vdr/templates/made-up-id/v1/mine.txt").exists(), out
 
 
 if __name__ == "__main__":

@@ -8,7 +8,9 @@
 # configuration id>/v1/) as it is, swapped for a manifest naming tests/fixtures/print-check-template.html and a made-up
 # Background, taken away, and put back byte for byte. The PDFs are kept in a temporary folder the output names.
 # A run killed part way leaves the folder swapped or gone: the next run puts it back before anything else, from the
-# copy kept in deploy/<installation>/print-check-kept/. Run it again before you change the folder yourself.
+# copy kept in deploy/<installation>/print-check-kept/. It can't tell what you changed in the folder in between, so it
+# first moves what it finds there to deploy/<installation>/print-check-saved/<credential configuration id>-<n>/, says
+# so, and never touches that again.
 # For the prints it publishes a test copy of the credential files to the local stack only (template-sync, then Certify
 # restarts), and on exit puts the committed files back (below). A credential issued in between carries the copy's
 # edits; the committed files are never changed.
@@ -86,10 +88,10 @@ restore() {  # the committed credential files back into Certify; fails when it c
     return 1
   fi
 }
-put_back() {  # the version folder as it was before the check, whichever run swapped it; does nothing when none has
+put_back() {  # the version folder as it was before this run; with a folder to save in, before an earlier one killed
   mkdir -p "$KEPT" \
     && quiet docker rm -f "$CONTAINER" \
-    && python3 src/tools/version_folder.py "$INST/vdr/templates" "$CREDENTIAL" "$KEPT" 9>&- \
+    && python3 src/tools/version_folder.py "$INST/vdr/templates" "$CREDENTIAL" "$KEPT" "$@" 9>&- \
     && rmdir "$KEPT" && return 0
   echo "print-check: couldn't put the version folder $CREDENTIAL back; its copy is in $KEPT" >&2; return 1
 }
@@ -104,7 +106,7 @@ finish() {  # the exit status stays the check's own, or becomes 1 when a restore
 }
 CREDENTIAL=$(python3 -c "import json,sys; print(next(e['credentialConfig'] for e in json.load(open(sys.argv[1])) if e.get('printCheck')))" "$INST/smoke.json") \
   || { echo "FAIL setup: $INST/smoke.json marks no entry with printCheck" >&2; exit 1; }
-put_back
+put_back "$INST/print-check-saved"
 trap finish EXIT
 trap 'exit 130' INT TERM
 

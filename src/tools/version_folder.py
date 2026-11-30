@@ -5,12 +5,15 @@ its own name is whole, and as long as it is there the folder may hold anything. 
 it has another name, and then the folder is whole. So putting back is right after a kill at any point, and again after
 a kill of the put-back itself.
 
-Standard library only: scripts/print-check.sh also runs it on the host, before anything else and at its end:
+Standard library only: scripts/print-check.sh also runs it on the host. At its end it puts back what it swapped itself;
+before anything else it recovers from an earlier run that was killed, naming the folder in which that saves what it finds:
     python3 src/tools/version_folder.py <templates folder> <credential configuration id> <folder for the kept copy>
+                                        [<folder for what a recovery finds>]
 """
 
 from __future__ import annotations
 
+import itertools
 import shutil
 import sys
 from pathlib import Path
@@ -44,6 +47,17 @@ class VersionFolder:
         shutil.rmtree(self.partial)
         return True
 
+    def recover(self, saved_in: Path) -> bool:
+        """put_back() for a later run, which can't know what was done to the folder meanwhile: move the folder it finds
+        to a new place in saved_in, and say where, instead of deleting it. Nothing that is there is ever overwritten."""
+        if self.kept.exists() and self.path.exists():
+            place = next(p for n in itertools.count(1) if not (p := saved_in / f"{self.credential}-{n}").exists())
+            print(f"an earlier print check was killed: what is in the version folder {self.name} now is saved in {place}",
+                  flush=True)
+            place.parent.mkdir(exist_ok=True)
+            self.path.rename(place)
+        return self.put_back()
+
 
 if __name__ == "__main__":
     import fcntl  # the print check runs on Linux; the class above is imported anywhere
@@ -52,5 +66,5 @@ if __name__ == "__main__":
     # A SIGKILLed print check's own put-back may still be at work when the next one starts: wait for it to end.
     fcntl.flock(os.open(sys.argv[3], os.O_RDONLY), fcntl.LOCK_EX)
     folder = VersionFolder(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]))
-    if folder.put_back():
+    if folder.recover(Path(sys.argv[4])) if sys.argv[4:] else folder.put_back():
         print(f"put the version folder {folder.name} back as it was before an interrupted print check")

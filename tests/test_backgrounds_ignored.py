@@ -72,6 +72,7 @@ def test_a_font_under_the_templates_folder_is_ignored() -> None:
 def test_the_print_checks_font_folder_kept_copy_and_lock_are_ignored() -> None:
     assert ignored(f"{TEMPLATES}/print-check/thai-font.ttf")
     assert ignored("deploy/ait/print-check-kept/ait-transcript/template.html")
+    assert ignored("deploy/ait/print-check-saved/ait-transcript-1/template.html")
     assert ignored(".print-check.lock")
 
 
