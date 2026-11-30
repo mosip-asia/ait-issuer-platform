@@ -9,9 +9,9 @@
  * SecureUberspector and strict references, and $backgroundImage is the manifest's Background). Changed: no Spring; the
  * template, the claims, the issuer's metadata and the Background are passed in instead of fetched; the QR holds
  * placeholder text, as no credential is signed; logoUrl is empty, as no issuers list is read; a new Velocity engine
- * renders each print; renderVCInCredentialTemplate is split into the Velocity step (generateHtml) and the iText step (toPdf); iText loads addresses through the caller's resource retriever, not
- * the network. Left out: the SVG path, SD-JWT disclosures (an ldp_vc credential has none) and the data-share and OVP
- * QR codes.
+ * renders each print; renderVCInCredentialTemplate is split into the Velocity step (generateHtml) and the iText step
+ * (toPdf); iText loads addresses through the caller's resource retriever, not the network. Left out: the SVG path,
+ * SD-JWT disclosures (an ldp_vc credential has none) and the data-share and OVP QR codes.
  */
 package asia.mosip.renderer.mimoto;
 
