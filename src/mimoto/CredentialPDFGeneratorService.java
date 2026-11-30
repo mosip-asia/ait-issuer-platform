@@ -279,7 +279,7 @@ public class CredentialPDFGeneratorService {
         String folder = credentialConfigurationId + "/" + credentialConfigurationVersion + "/";
         JsonNode components = objectMapper.readTree(utilities.getJson(null, folder + "manifest.json")).get("components"); // ait-mimoto (change 3 of 3)
         JsonNode background = components.get("background");
-        data.put("backgroundImage", background.isNull() ? "" : vdrBase + folder + background.asText());
+        data.put("backgroundImage", background.isNull() ? null : vdrBase + folder + background.asText());
         // String credentialTemplate = utilities.getCredentialSupportedTemplateString(issuerId, credentialConfigurationId);  // upstream, kept for reference
         String credentialTemplate = utilities.getJson(null, folder + components.get("template").asText());
         Properties props = new Properties();

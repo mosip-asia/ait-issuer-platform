@@ -42,7 +42,9 @@ What a template author sees under strict references:
 In `renderVCInCredentialTemplate`, the print reads `<credential configuration id>/v1/manifest.json` under Mimoto's template address (`config.server.file.storage.uri`, injected a second time as `vdrBase`; its trailing `/` is required) and takes two things from the manifest's `components` (why: `docs/adr/0004-the-print-reads-the-manifest.md`):
 
 - `template`: the path of the template, relative to the manifest.
-- `background`: the path of the Background, relative to the manifest, or `null` for none. `$backgroundImage` becomes its address under `vdrBase`, or `""`. The credential file's `display[0].background_image` no longer reaches a template.
+- `background`: the path of the Background, relative to the manifest, or `null` for none. `$backgroundImage` becomes its address under `vdrBase`, or null when there is none. The credential file's `display[0].background_image` no longer reaches a template.
+
+Draw the Background with `#if($backgroundImage)<img src="$backgroundImage"/>#end`, which prints nothing when there is none. With no Background, a bare `$backgroundImage` fails the print: 500, `RESIDENT-APP-028`, `Reference $backgroundImage evaluated to null when attempting to render at Credential Template[line 1, column 23]` (measured on the running `ait-mimoto`). So does one inside `#if($backgroundImage != "")` alone, as null passes that test.
 
 The version `v1` is one hard-coded line. Mimoto fetches the manifest and the template at every print and caches neither, so a file replaced on the VDR prints at the next print. Upstream's lookup, kept as a comment beside the new one, isn't called: neither the fixed name `<issuer id>-<credential configuration id>-template.html` nor the fallback template is read, and the issuer id isn't part of the path.
 
