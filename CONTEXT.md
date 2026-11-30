@@ -70,7 +70,7 @@ _Avoid_: walletless PDF, printed credential, paper transcript (when the PDF is m
 
 **Credential configuration id**:
 The name an Issuer gives one kind of credential it issues, such as `ait-transcript`. It is the `credential_config_key_id` of its credential file, and the folder its template and Background are placed under on the VDR.
-_Avoid_: credential type (that is what the credential itself says it is, such as `AitTranscriptCredential`), scope
+_Avoid_: credential type (when the id is meant; the type is what the credential says it is, such as `AitTranscriptCredential`, and is what a Checklist is set for), scope
 
 **Background**:
 The picture of an organisation's pre-printed paper (watermark, seal, signature) that a printout lays under the template. The Issuer platform ships none: an organisation that wants one publishes it on its own VDR, which makes it public, and that choice is the organisation's.

@@ -36,9 +36,11 @@ Everything here is local. The Mimoto overlay (`compose.mimoto.yaml`) is never us
 ```bash
 git clone https://github.com/mosip-asia/ait-issuer-platform.git ait-transcript
 cd ait-transcript
-git switch feat/print-from-the-manifest     # until this work reaches dev; then stay on dev
+git switch feat/print-from-the-manifest
 cp .env.example .env
 ```
+
+Until this work is merged into `dev`, it is on `feat/print-from-the-manifest`, the branch the third line switches to. Once it is merged, make that line `git switch dev`, whichever branch the clone starts on.
 
 The `.env` lines. Change these three and leave the rest as the example has them:
 
@@ -91,7 +93,7 @@ A Mimoto already running keeps the settings it started with: after changing `dep
 ./scripts/print-check.sh
 ```
 
-It signs the made-up student `st120001` in at the local Keycloak, takes the transcript from Certify and prints it through Mimoto, the way Inji Web does. It prints with the version folder as it is, swapped for the check's own, taken away (that print must fail), and put back. Every check prints a `PASS` line. The run ends with `print check: PASS`, `PDFs: <folder>` and `restored the committed credential file in Certify`, in this order, and the exit status is 0. A run that ends without `print check: PASS` failed. When a step fails, the line names it (`FAIL sign-in`, `token exchange`, `issuance`, `signature check`, `template fetch` or `PDF content`) and the exit status is 1. `template fetch` takes in "no manifest or template"; `PDF content` is a template that couldn't be rendered, or a wrong page.
+It signs the made-up student `st120001` in at the local Keycloak, takes the transcript from Certify and prints it through Mimoto, the way Inji Web does. It prints with the version folder as it is, swapped for the check's own, taken away (that print must fail), and put back. Every check prints a `PASS` line. The run ends with `print check: PASS`, `PDFs: <folder>` and `restored the committed credential file in Certify`, in this order, and the exit status is 0. A run that ends without `print check: PASS` failed. When a step fails, the line names it (`FAIL setup`, `sign-in`, `token exchange`, `issuance`, `signature check`, `template fetch` or `PDF content`) and the exit status is 1. `setup` is a local stack that isn't ready to try, `template fetch` takes in "no manifest or template", and `PDF content` is a template that couldn't be rendered, or a wrong page.
 
 What it proves:
 
@@ -147,7 +149,12 @@ CD's `git checkout -f` does the same on a server whose VDR serves the git checko
 
 ## Fonts
 
-Any font other than the 14 built-in ones comes in through `@font-face`, and the file has to be on the VDR: place it yourself under `deploy/ait/vdr/templates/fonts/` (for example `narrow.ttf`) and name it by absolute address, `src: url("http://vdr.localhost/templates/fonts/narrow.ttf")`. VC Lab can't preview such a template: its renderer loads nothing but `data:` URIs and answers 422 naming the font's address (section 6). If the file isn't there, the template falls back to a built-in face without telling you (the built-in faces have no Thai), so check the PDF, for example with `pdffonts`, for the font you expect. Git ignores `ttf`, `otf`, `woff` and `woff2` files under an Installation's `vdr/templates/` folder, as it does Backgrounds, because a font's licence may forbid publishing it in a repository. Which fonts an organisation may publish on its own VDR is its licensing question.
+Any font other than the 14 built-in ones comes in through `@font-face`, in one of two ways. Both print (run on the local stack, 2026-11-30):
+
+- **In the template, as a `data:` URI:** `src: url("data:font/ttf;base64,...")`. VC Lab previews it, and it goes wherever the template goes. The font is then part of the template, so git no longer ignores it.
+- **On the VDR, by address:** place the file under `deploy/ait/vdr/templates/fonts/` (for example `narrow.ttf`) and name it `src: url("http://vdr.localhost/templates/fonts/narrow.ttf")`. VC Lab can't preview such a template: it answers 422 naming the address (section 6). The template is also tied to the Installation the address is on, because nothing rewrites it (item 9). The print check's own template does this.
+
+If the address can't be fetched, the print falls back to a built-in face without telling you (the built-in faces have no Thai), so check the PDF, for example with `pdffonts`, for the font you expect. Git ignores `ttf`, `otf`, `woff` and `woff2` files under an Installation's `vdr/templates/` folder, as it does Backgrounds, because a font's licence may forbid publishing it in a repository. Which fonts an organisation may publish on its own VDR is its licensing question.
 
 ## 5. Place a Background
 
@@ -335,8 +342,8 @@ What Mimoto does to a credential decides how a template is written (Velocity 1.7
   ```
 - **`#set` with a missing claim keeps the old value on upstream Mimoto.** Velocity 1.7 leaves a variable as it was when `#set` is given null, so `#set($v = $rowProperties.get("department"))` for a claim the credential lacks leaves `$v` holding the previous claim's text: the box prints the wrong value. On `ait-mimoto` (strict references) `$v` becomes null instead, and printing it fails the print. Either way, set the variable to `""` first, as the `#set($courseList = "")` above does, and test `#if($v && $v.size() > 0)` after.
 - **Place a table through a `<div>`.** iText honours `position: absolute` with `left` and `top` on a `<div>` but not on a `<table>`, which lands at the page's top left. Put the table in an absolutely placed `<div>` and leave the table static.
-- **Images and fonts use absolute addresses.** Mimoto sets no base URL.
-- **Fonts:** only the 14 standard PDF fonts are built in, so Arial and Arial Narrow fall back. Any other font, Thai included, comes through `@font-face` with an absolute URL, see "Fonts" above for where the file goes, why git ignores it, and why VC Lab can't preview such a template.
+- **Load nothing by address.** Draw the Background with `$backgroundImage`, and put any other image or font in the template as a `data:` URI. A template that loads one by address isn't refused by the Wallet's print, but VC Lab answers 422, and the template is tied to the Installation that address is on (item 9). Mimoto sets no base URL, so an address would have to be absolute.
+- **Fonts:** only the 14 standard PDF fonts are built in, so Arial and Arial Narrow fall back. Any other font, Thai included, comes through `@font-face`, as a `data:` URI or from the VDR by address: see "Fonts" above for which, and for why git ignores a font file.
 - **Non-ASCII text typed into a template** needs the VDR's `charset=utf-8` ("Running it on dev"), or HTML entities. Claim values are not affected.
 - **Claim values reach the template as they are, unescaped,** in both `$rowProperties` and `$credentialSubject`.
 - **A template must look right without the QR.** Mimoto 0.21 draws `$qrCodeImage` only when the credential's encoded QR data is under 4096 characters, and a long transcript may pass that.
@@ -407,7 +414,7 @@ With the trailing `/`. It overrides `config.server.file.storage.uri` in the boot
 
 **Proven on the local stack (2026-11-30):** with the bootstrap file pointing at an address that serves nothing, Mimoto exits at startup, asking for `nothing-here/mosip-cbeff.xsd`. With the same file and the variable set, Mimoto asks `/templates/` for the manifest, the template, the issuers list and the schema, asks `/nothing-here/` for nothing, and the print check passes. With the variable spelled `http://vdr.localhost/templates/./`, `$backgroundImage` is `http://vdr.localhost/templates/./ait-transcript/v1/background.png`.
 
-**Where to see it working:** the VDR's access log after a print (`docker compose logs vdr`) shows Mimoto's `GET /templates/ait-transcript/v1/manifest.json` and the template it names, each 200, beside `mimoto-issuers-config.json` and `mosip-cbeff.xsd`. Once the variable is set, `compose exec mimoto printenv CONFIG_SERVER_FILE_STORAGE_URI` prints it.
+**Where to see it working:** the VDR's access log after a print (`docker compose logs vdr`) shows Mimoto's `GET /templates/ait-transcript/v1/manifest.json` and the template it names, each 200, beside `mimoto-issuers-config.json` and `mosip-cbeff.xsd`. The local stack doesn't set the variable: its address is in the bootstrap file, and `compose exec mimoto grep ^config.server.file.storage.uri /home/mosip/mimoto-bootstrap.properties` prints `config.server.file.storage.uri=http://vdr.localhost/templates/`. Where a deployment sets it, `printenv CONFIG_SERVER_FILE_STORAGE_URI` in Mimoto's container prints it.
 
 ### 4. `charset=utf-8` on the VDR's `/templates/`
 
@@ -515,7 +522,7 @@ Certify, the Verifier and VC Lab read none of them there. A font a template load
 - `certify/credentials/<config id>.json` into the folder template-sync reads, which `compose.certify.yaml` mounts from the checkout's `deploy/<installation>/certify/credentials/`; then template-sync runs. Nothing is restarted: Certify serves the stored file at once, and Mimoto sees its metadata after its own cache (item 5). A file that didn't change needs neither;
 - `sample/` is not deployed.
 
-A Package is not tied to one Installation (ADR 0003). The manifest names no address. The credential file keeps the local addresses (`http://vdr.localhost`, `http://cdn.localhost`), and template-sync rewrites them to the Installation's `VDR_BASE_URL` when it stores the file in Certify. A template's addresses are rewritten nowhere: a template loads nothing by address, and draws the Background only through `$backgroundImage`.
+A Package is not tied to one Installation (ADR 0003). The manifest names no address. The credential file keeps the local addresses (`http://vdr.localhost`, `http://cdn.localhost`), and template-sync rewrites them to the Installation's `VDR_BASE_URL` when it stores the file in Certify. A template's addresses are rewritten nowhere, so a template meant for a Package loads nothing by address: it draws the Background through `$backgroundImage` and holds any other image or font as a `data:` URI. VC Lab refuses one that loads an address (422, naming it). The Wallet's print doesn't: it fetches the address, and when it can't, as on an Installation whose VDR is another host, it prints with a built-in font or without the image, and with no error (run on the local stack, 2026-11-30).
 
 **Deploy order.** Two things, both about the switch to an `ait-mimoto` image that reads the manifest:
 
