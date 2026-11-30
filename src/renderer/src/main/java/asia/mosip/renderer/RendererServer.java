@@ -49,7 +49,7 @@ public final class RendererServer {
     /**
      * POST /render's body. record is the Adapter's answer as text, read as the plugin reads it; vcTemplate is the credential file's vc_template as the
      * text template-sync stores for Certify; credentialFile is Certify's credential file, as VC Lab holds it;
-     * backgroundImage is the Background as a PNG data URI, "" for none, or null for the credential file's own address; output is "pdf" (the default) or "html", the
+     * backgroundImage is the Background as a PNG data URI, "" for none; output is "pdf" (the default) or "html", the
      * evaluated template that the PDF would be printed from.
      */
     record RenderRequest(String template, String record, String vcTemplate, JsonNode credentialFile,
@@ -98,9 +98,10 @@ public final class RendererServer {
             error(exchange, 400, "expected the JSON render request: " + e.getMessage());
             return;
         }
-        if (request.template() == null || request.record() == null
-                || request.vcTemplate() == null || request.credentialFile() == null) {
-            error(exchange, 400, "template, record (the Adapter's answer as text), vcTemplate and credentialFile are required");
+        if (request.template() == null || request.record() == null || request.vcTemplate() == null
+                || request.credentialFile() == null || request.backgroundImage() == null) {
+            error(exchange, 400, "template, record (the Adapter's answer as text), vcTemplate, credentialFile and"
+                    + " backgroundImage (\"\" for none) are required");
             return;
         }
         boolean html = "html".equals(request.output());

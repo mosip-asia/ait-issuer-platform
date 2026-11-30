@@ -4,12 +4,12 @@
  *
  * Copied from mosip/mimoto v0.21.0, src/main/java/io/mosip/mimoto/service/CredentialPDFGeneratorService.java: the
  * HTML path of generatePdfForVerifiableCredential (getPdfResourceFromVcProperties, extractFace, formatValue,
- * renderVCInCredentialTemplate, constructQRCode) and Utilities.encodeToString, with ait-mimoto's two changes
- * (src/mimoto/CredentialPDFGeneratorService.java: templates also get $credentialSubject, and Velocity runs with
- * SecureUberspector). Changed: no Spring; the template, the claims and the issuer's metadata are passed in instead of
- * fetched; the QR holds placeholder text, as no credential is signed; logoUrl is empty, as no issuers list is read; a
- * new Velocity engine renders each print; renderVCInCredentialTemplate is split into the Velocity step
- * (generateHtml) and the iText step (toPdf); iText loads addresses through the caller's resource retriever, not
+ * renderVCInCredentialTemplate, constructQRCode) and Utilities.encodeToString, with ait-mimoto's changes
+ * (src/mimoto/CredentialPDFGeneratorService.java: templates also get $credentialSubject, Velocity runs with
+ * SecureUberspector and strict references, and $backgroundImage is the manifest's Background). Changed: no Spring; the
+ * template, the claims, the issuer's metadata and the Background are passed in instead of fetched; the QR holds
+ * placeholder text, as no credential is signed; logoUrl is empty, as no issuers list is read; a new Velocity engine
+ * renders each print; renderVCInCredentialTemplate is split into the Velocity step (generateHtml) and the iText step (toPdf); iText loads addresses through the caller's resource retriever, not
  * the network. Left out: the SVG path, SD-JWT disclosures (an ldp_vc credential has none) and the data-share and OVP
  * QR codes.
  */
@@ -60,7 +60,8 @@ public class CredentialPDFGeneratorService {
 
     /**
      * The HTML ait-mimoto hands iText for an ldp_vc credential with these claims, issued under this metadata: the
-     * template evaluated by Velocity. A non-null backgroundImage replaces display[0].background_image.uri.
+     * template evaluated by Velocity. backgroundImage is the Background, "" for none: it replaces
+     * display[0].background_image.uri, the wallet's card picture.
      */
     public String generateHtml(String credentialTemplate, Map<String, Object> credentialProperties,
                                CredentialsSupportedResponse credentialsSupportedResponse, String backgroundImage,
@@ -69,11 +70,9 @@ public class CredentialPDFGeneratorService {
                 processor.loadDisplayPropertiesFromWellknown(credentialProperties, credentialsSupportedResponse, locale);
         Map<String, Object> data = getPdfResourceFromVcProperties(displayProperties, credentialsSupportedResponse,
                 credentialProperties);
-        // ait-mimoto: the only change to upstream v0.21.0. Templates also get the claims as received, unflattened.
+        // ait-mimoto: templates also get the claims as received, unflattened, and the Background is the manifest's.
         data.put("credentialSubject", credentialProperties);
-        if (backgroundImage != null) {
-            data.put("backgroundImage", backgroundImage);
-        }
+        data.put("backgroundImage", backgroundImage);
         return evaluate(data, credentialTemplate);
     }
 
