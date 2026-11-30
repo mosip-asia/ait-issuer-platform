@@ -44,13 +44,13 @@ Before deploying files into Docker containers or databases, the data contract an
          └────────────────────────────┼────────────────────────────┘
                                       │
                                       ▼ Generates 5 Artifacts
-┌─────────────────────────────────────────────────────────────────────────────┐
-│ 1. Schema (@context)         ──► deploy/<inst>/vdr/contexts/<vc>/v1.json    │
-│ 2. Brand Artwork             ──► deploy/<inst>/vdr/assets/<logo>.png        │
-│ 3. Certify Blueprint         ──► deploy/<inst>/credentials/<vc>.json        │
-│ 4. Printable HTML Template   ──► deploy/base/vdr/templates/<vc>-template.html│
-│ 5. Verification Rules        ──► deploy/base/verify-config.json             │
-└─────────────────────────────────────────────────────────────────────────────┘
+┌───────────────────────────────────────────────────────────────────────────────┐
+│ 1. Schema (@context)         ──► deploy/<inst>/vdr/contexts/<vc>/v1.json      │
+│ 2. Brand Artwork             ──► deploy/<inst>/vdr/assets/<logo>.png          │
+│ 3. Certify Blueprint         ──► deploy/<inst>/credentials/<vc>.json          │
+│ 4. Printable HTML Template   ──► deploy/<inst>/vdr/templates/<vc>-template.html│
+│ 5. Verification Rules        ──► deploy/base/verify-config.json               │
+└───────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### 0.1 Define the Claims Dictionary
