@@ -42,6 +42,7 @@ def _import_print_check():
 
 
 _pc = _import_print_check()
+import version_folder as _vf  # noqa: E402
 
 
 # What Mimoto answered when a print failed on the running stack (error code, message), word for word up to where a long
@@ -109,6 +110,63 @@ def test_a_template_the_vdr_does_not_serve_is_a_template_fetch_failure_not_a_tra
                 raise AssertionError("a template the VDR doesn't serve must be a StepFailed")
     finally:
         _pc.context, _pc._get = original
+
+
+class _Killed(BaseException):
+    """Stands for SIGKILL: no `except Exception` on the way sees it."""
+
+
+_kill_at: list[int] = []  # file operations left before the kill; empty: not killing
+
+
+def _count_down(event: str, args: tuple) -> None:
+    if _kill_at and event.startswith(("open", "os.", "shutil.", "_winapi.CopyFile")):
+        _kill_at[0] -= 1
+        if _kill_at[0] < 0:
+            _kill_at.clear()
+            raise _Killed
+
+
+def _run_to_the_kill(v, after: int) -> bool:
+    """What a print check does to the folder, killed before its file operation number `after`; whether it was."""
+    _kill_at[:] = [after]
+    try:
+        v.keep()
+        (v.path / "print-check.html").write_bytes(b"the test template")
+        (v.path / "manifest.json").write_bytes(b"{}")
+        shutil.rmtree(v.path)
+        v.put_back()
+    except _Killed:
+        return True
+    finally:
+        _kill_at.clear()
+    return False
+
+
+def test_the_put_back_after_a_run_killed_at_any_file_operation_leaves_the_folder_as_it_was() -> None:
+    sys.addaudithook(_count_down)
+    # A whole version folder: a Background, files the manifest doesn't name, an empty file and an empty folder.
+    placed = {"manifest.json": b'{"components": {"template": "template.html", "background": "background.png"}}\r\n',
+              "template.html": "<p>ภาษาไทย</p>\r\n".encode(), "background.png": bytes(range(256)),
+              "notes/left here.txt": b"not in the manifest", ".hidden": b""}
+    killed, after = True, 0
+    while killed:
+        with tempfile.TemporaryDirectory() as tmp:
+            templates, kept_in = Path(tmp) / "templates", Path(tmp) / "kept"
+            folder = templates / "made-up-id" / "v1"
+            (folder / "empty").mkdir(parents=True)
+            (folder / "notes").mkdir()
+            kept_in.mkdir()
+            for name, content in placed.items():
+                (folder / name).write_bytes(content)
+            killed = _run_to_the_kill(_vf.VersionFolder(templates, "made-up-id", kept_in), after)
+            _vf.VersionFolder(templates, "made-up-id", kept_in).put_back()  # the next run's first step
+            found = {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+            assert found == placed, (after, sorted(found))
+            assert (folder / "empty").is_dir(), after
+            assert list(kept_in.iterdir()) == [], after
+        after += 1
+    assert after > 30, after  # it was killed at each of them
 
 
 COURSES = [

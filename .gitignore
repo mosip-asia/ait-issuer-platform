@@ -31,6 +31,8 @@ deploy/*/vdr/templates/**/*.[wW][oO][fF][fF]
 deploy/*/vdr/templates/**/*.[wW][oO][fF][fF]2
 # The print check's font, taken from Debian for the run (scripts/print-check.sh).
 deploy/*/vdr/templates/print-check/
+# Its copy of the version folder, for as long as the folder is swapped (src/tools/version_folder.py).
+deploy/*/print-check-kept/
 *.p12
 portal/*.db
 src/portal/*.db
