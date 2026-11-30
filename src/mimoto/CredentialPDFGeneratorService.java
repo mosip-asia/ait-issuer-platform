@@ -3,6 +3,7 @@ package io.mosip.mimoto.service;
 import com.authlete.sd.Disclosure;
 import com.authlete.sd.SDJWT;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;  // ait-mimoto (change 3 of 3)
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.zxing.BarcodeFormat;
 import com.google.zxing.WriterException;
@@ -92,6 +93,10 @@ public class CredentialPDFGeneratorService {
     @Value("${mosip.injiweb.mask.disclosures:true}")
     private boolean maskDisclosures;
 
+    // ait-mimoto (change 3 of 3): the VDR's templates address, the one Mimoto's getJson reads from.
+    @Value("${config.server.file.storage.uri}")
+    private String vdrBase;
+
     private static final String CLAIM_169_KEY = "claim169";
     
     public ByteArrayInputStream generatePdfForVerifiableCredential(String credentialConfigurationId, VCCredentialResponse vcCredentialResponse, IssuerDTO issuerDTO, CredentialsSupportedResponse credentialsSupportedResponse, String dataShareUrl, String credentialValidity, String locale) throws Exception {
@@ -113,7 +118,7 @@ public class CredentialPDFGeneratorService {
 
             Map<String, Object> data = getPdfResourceFromVcProperties(displayProperties, credentialsSupportedResponse,
                     vcCredentialResponse, issuerDTO, dataShareUrl, credentialValidity);
-            // ait-mimoto (change 1 of 2, see src/mimoto/README.md): templates also get the claims as received, unflattened.
+            // ait-mimoto (change 1 of 3, see src/mimoto/README.md): templates also get the claims as received, unflattened.
             data.put("credentialSubject", credentialProperties);
 
             return renderVCInCredentialTemplate(data, issuerDTO.getIssuer_id(), credentialConfigurationId);
@@ -269,13 +274,19 @@ public class CredentialPDFGeneratorService {
         return val != null ? val.toString() : "";
     }
 
-    private ByteArrayInputStream renderVCInCredentialTemplate(Map<String, Object> data, String issuerId, String credentialConfigurationId) {
-        String credentialTemplate = utilities.getCredentialSupportedTemplateString(issuerId, credentialConfigurationId);
+    private ByteArrayInputStream renderVCInCredentialTemplate(Map<String, Object> data, String issuerId, String credentialConfigurationId) throws JsonProcessingException {  // ait-mimoto (change 3 of 3): throws
+        String credentialConfigurationVersion = "v1"; // hard-coded for now; no versioning support yet
+        String folder = credentialConfigurationId + "/" + credentialConfigurationVersion + "/";
+        JsonNode components = objectMapper.readTree(utilities.getJson(null, folder + "manifest.json")).get("components"); // ait-mimoto (change 3 of 3)
+        JsonNode background = components.get("background");
+        data.put("backgroundImage", background.isNull() ? "" : vdrBase + folder + background.asText());
+        // String credentialTemplate = utilities.getCredentialSupportedTemplateString(issuerId, credentialConfigurationId);  // upstream, kept for reference
+        String credentialTemplate = utilities.getJson(null, folder + components.get("template").asText());
         Properties props = new Properties();
         props.setProperty("resource.loader", "class");
         props.setProperty("class.resource.loader.class", "org.apache.velocity.runtime.resource.loader.ClasspathResourceLoader");
-        props.setProperty("runtime.introspector.uberspect", "org.apache.velocity.util.introspection.SecureUberspector");  // ait-mimoto (change 2 of 2): templates can't reach Java internals (getClass, Class.forName)
-        props.setProperty("runtime.references.strict", "true");  // ait-mimoto (change 2 of 2): an undefined reference, or a refused call, fails the print
+        props.setProperty("runtime.introspector.uberspect", "org.apache.velocity.util.introspection.SecureUberspector");  // ait-mimoto (change 2 of 3): templates can't reach Java internals (getClass, Class.forName)
+        props.setProperty("runtime.references.strict", "true");  // ait-mimoto (change 2 of 3): an undefined reference, or a refused call, fails the print
         Velocity.init(props);
         VelocityContext velocityContext = new VelocityContext(data);
 
