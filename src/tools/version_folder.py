@@ -20,6 +20,7 @@ VERSION = "v1"  # the version ait-mimoto prints (src/mimoto)
 
 class VersionFolder:
     def __init__(self, templates: Path, credential: str, kept_in: Path):
+        self.credential = credential
         self.name = f"{credential}/{VERSION}"
         self.path = templates / credential / VERSION
         self.kept = kept_in / credential

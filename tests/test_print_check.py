@@ -92,24 +92,31 @@ def test_no_manifest_or_template_is_told_from_a_template_that_could_not_be_rende
         assert _pc.failed_step(code, message) == "PDF content", (case, _pc.failed_step(code, message))
 
 
-def test_a_template_the_vdr_does_not_serve_is_a_template_fetch_failure_not_a_traceback() -> None:
-    """The credential's template is absent from the VDR's templates folder, so the VDR answers 404 for it."""
-    class Reply:
-        status_code = 404
+class _Reply:
+    def __init__(self, status_code: int):
+        self.status_code = status_code
 
+
+def _run_fails(statuses: dict[str, int]) -> Exception:
+    """What a run ends with when the VDR and Mimoto answer these statuses by the address's end, and 404 for the rest."""
     original = (_pc.context, _pc._get)
-    _pc.context = lambda installation, student: {"template": "missing.html", "background_uri": ""}
-    _pc._get = lambda url, **kw: Reply()
+    _pc.context = lambda installation, student: {"credential": "made-up-id"}
+    _pc._get = lambda url, **kw: _Reply(next((s for end, s in statuses.items() if url.endswith(end)), 404))
     try:
         with tempfile.TemporaryDirectory() as tmp:
             try:
-                _pc.run(Path(tmp), Path(tmp), Path(tmp), Path(tmp), None, "templates", "x")
-            except _pc.StepFailed as e:
-                assert e.step == "template fetch", e.step
-            else:
-                raise AssertionError("a template the VDR doesn't serve must be a StepFailed")
+                _pc.run(Path(tmp), Path(tmp), Path(tmp), Path(tmp), Path(tmp), None, "x")
+            except Exception as e:  # noqa: BLE001 - a traceback is what this must not be
+                return e
     finally:
         _pc.context, _pc._get = original
+    raise AssertionError("the run should have failed")
+
+
+def test_a_version_folder_the_vdr_does_not_serve_is_a_template_fetch_failure_not_a_traceback() -> None:
+    failed = _run_fails({name: 200 for name in _pc.MIMOTO_FILES})
+    assert isinstance(failed, _pc.StepFailed) and failed.step == "template fetch", repr(failed)
+    assert "404 for /templates/made-up-id/v1/manifest.json" in str(failed), failed
 
 
 class _Killed(BaseException):
@@ -304,7 +311,7 @@ def test_importing_this_test_leaves_the_real_httpx_in_place_or_no_stub_behind() 
 
 def test_a_dot_env_without_installation_or_compose_file_fails_early_naming_the_key() -> None:
     """The real scripts/print-check.sh, in a scratch repository root with only a .env: a missing key must be named,
-    not surface later as `deploy//smoke.json names no mimotoTemplate`."""
+    not surface later as `deploy//smoke.json marks no entry with printCheck`."""
     bash = shutil.which("bash")
     assert bash, "bash is needed"
     for env, key in (("IMAGE_TAG=v1" + chr(10), "INSTALLATION"), ("INSTALLATION=ait" + chr(10), "COMPOSE_FILE")):

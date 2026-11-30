@@ -8,14 +8,17 @@ Run it through scripts/print-check.sh, after scripts/mimoto-up.sh. It plays Inji
    gets the credential from Certify, checks its signature, fetches the template from the VDR and answers with a PDF;
 3. checks the PDF: 200 application/pdf, and the student's name in the page text.
 
-It prints twice: with the credential's own template, then with a generic test template swapped onto the VDR under the
-same name while Mimoto keeps running, whose marker must show at that print. The original template is always put back.
-A failure names its step: sign-in, token exchange, issuance, signature check, template fetch or PDF content; "setup"
-means the local stack isn't ready to try.
+The manifest in the credential's version folder on the VDR (<credential configuration id>/v1/) decides what prints. The
+check prints with the folder as it is, then with the folder swapped for a manifest naming a generic test template and a
+made-up Background, which must both be on the page, then with the folder taken away, when the print must fail with
+Mimoto's print error, and last with the folder put back. Mimoto keeps running all the while. A failure names its step:
+sign-in, token exchange, issuance, signature check, template fetch (which takes in "no manifest or template") or PDF
+content (a template that couldn't be rendered, or a wrong page); "setup" means the local stack isn't ready to try.
 
-Inputs are the installation's own files, mounted by print-check.sh: smoke.json (the first entry naming a
-mimotoTemplate gives the credential, its scope and the made-up student), the stand-in realm (the student's password),
-the issuers list (client and redirect), and the VDR's templates folder (read-write, for the swap).
+Inputs are the installation's own files, mounted by print-check.sh: smoke.json (the entry marked printCheck gives the
+credential, its scope and the made-up student), the stand-in realm (the student's password), the issuers list (client
+and redirect), and the VDR's templates folder (read-write, for the swap). src/tools/version_folder.py keeps a copy of
+the version folder meanwhile, from which print-check.sh puts it back when a run ended early.
 """
 
 from __future__ import annotations
@@ -28,12 +31,15 @@ import io
 import json
 import re
 import secrets
+import shutil
 import signal
 import struct
 import sys
 import zlib
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
+
+from version_folder import VERSION, VersionFolder
 
 try:
     import httpx
@@ -50,6 +56,9 @@ ADAPTER = "http://adapter.localhost"
 # What Mimoto fetches from its template address besides the template (compose.mimoto.yaml).
 MIMOTO_FILES = ("mimoto-issuers-config.json", "mimoto-trusted-verifiers.json", "mosip-cbeff.xsd")
 MARKER = "PRINT-CHECK-TEMPLATE"
+# What the swapped manifest names. Not a Package's names, so only a print that follows the manifest finds them.
+TEST_TEMPLATE = "print-check.html"
+TEST_BACKGROUND = "print-check.png"
 TIMEOUT = 120
 # The font the test template loads through @font-face (scripts/print-check.sh puts it on the VDR for the run) and
 # the name it embeds under: TLWG's Loma, from Debian's fonts-tlwg-loma-ttf.
@@ -59,9 +68,10 @@ BACKGROUND_PX = (413, 585)
 
 
 class StepFailed(Exception):
-    def __init__(self, step: str, detail: str):
+    def __init__(self, step: str, detail: str, code: str = ""):
         super().__init__(f"{step}: {detail}")
-        self.step = step
+        self.step, self.detail = step, detail
+        self.code = code  # Mimoto's error code, where the failure is Mimoto's answer
 
 
 def _get(url: str, **kw) -> httpx.Response:
@@ -151,7 +161,7 @@ def download(issuer_id: str, credential: str, redirect_uri: str, code: str, veri
     code, message = (errors[0].get("errorCode", ""), errors[0].get("errorMessage", "")) if errors else ("", "")
     step = failed_step(code, message)
     raise StepFailed(step, f"Mimoto answered {resp.status_code} {resp.headers.get('content-type', '')}: "
-                           f"{resp.text[:400]}")
+                           f"{resp.text[:400]}", code)
 
 
 def page_text(pdf: bytes) -> str:
@@ -181,9 +191,9 @@ def print_once(label: str, ctx: dict, out: Path) -> str:
 def context(installation: Path, student: str | None) -> dict:
     """What to print and as whom, from the installation's files and the running stack."""
     entry = next((e for e in json.loads((installation / "smoke.json").read_text(encoding="utf-8"))
-                  if e.get("mimotoTemplate")), None)
+                  if e.get("printCheck")), None)
     if entry is None:
-        raise StepFailed("setup", "the installation's smoke.json names no mimotoTemplate")
+        raise StepFailed("setup", "the installation's smoke.json marks no entry with printCheck")
     eligible = entry["eligible"]
     student = student or (eligible if isinstance(eligible, str) else eligible[0])
     realm = json.loads((installation / "mock" / "keycloak-realm.json").read_text(encoding="utf-8"))
@@ -201,16 +211,13 @@ def context(installation: Path, student: str | None) -> dict:
     record = _get(f"{ADAPTER}/student/{student}/transcript")
     if record.status_code != 200:
         raise StepFailed("setup", f"the mock Adapter has no record for {student} ({record.status_code})")
-    display = meta.json()["credential_configurations_supported"][entry["credentialConfig"]]["display"][0]
     return {
-        "background_uri": (display.get("background_image") or {}).get("uri", ""),
         "auth_server": auth_server,
         "client_id": issuer["client_id"],
         "redirect_uri": issuer["redirect_uri"],
         "issuer_id": issuer["issuer_id"],
         "credential": entry["credentialConfig"],
         "scope": entry["scope"],
-        "template": entry["mimotoTemplate"],
         "student": student,
         "password": user["credentials"][0]["value"],
         "name": " ".join(record.json()["fullName"].split()),
@@ -218,13 +225,14 @@ def context(installation: Path, student: str | None) -> dict:
     }
 
 
-def check_vdr(template: str) -> None:
-    """The VDR's /templates/ serves the template and Mimoto's own files."""
-    for name in (template, *MIMOTO_FILES):
+def check_vdr(folder: VersionFolder) -> None:
+    """The VDR's /templates/ serves the version folder's manifest and Mimoto's own files."""
+    manifest = f"{folder.name}/manifest.json"
+    for name in (manifest, *MIMOTO_FILES):
         status = _get(f"{VDR_TEMPLATES}/{name}").status_code
         if status != 200:
             raise StepFailed("template fetch", f"the VDR answers {status} for /templates/{name}")
-    print(f"PASS template fetch: the VDR serves {template} and {', '.join(MIMOTO_FILES)}")
+    print(f"PASS template fetch: the VDR serves {manifest} and {', '.join(MIMOTO_FILES)}")
 
 
 def make_background_png(width: int, height: int) -> bytes:
@@ -311,8 +319,7 @@ def check_background_font_and_thai(label: str, pdf: bytes, text: str, ctx: dict)
     if not full:
         shown = [(i["px"], round(i["x"]), round(i["y"]), round(i["w"]), round(i["h"])) for i in images]
         raise StepFailed("PDF content", f"the Background isn't drawn at the page's full size ({page_w:.0f} x "
-                                        f"{page_h:.0f} pt, from {ctx['background_uri']}); the PDF's images (pixels, "
-                                        f"x, y, w, h): {shown}")
+                                        f"{page_h:.0f} pt); the PDF's images (pixels, x, y, w, h): {shown}")
     print(f"PASS PDF content ({label}): the Background ({BACKGROUND_PX[0]}x{BACKGROUND_PX[1]} px) is drawn at the "
           f"page's full size, {page_w:.0f} x {page_h:.0f} pt")
 
@@ -396,42 +403,46 @@ def grid_rows_off_page(pdf: bytes) -> list[str]:
     return off
 
 
-def check_charset(template: str) -> None:
+def check_charset(folder: VersionFolder) -> None:
     """The VDR's /templates/ declares UTF-8 for an HTML template, which Mimoto otherwise reads as ISO-8859-1."""
-    kind = _get(f"{VDR_TEMPLATES}/{template}").headers.get("content-type", "")
+    name = f"{folder.name}/{TEST_TEMPLATE}"
+    kind = _get(f"{VDR_TEMPLATES}/{name}").headers.get("content-type", "")
     if kind.replace(" ", "").lower() != "text/html;charset=utf-8":
-        raise StepFailed("template fetch", f"the VDR answers Content-Type {kind!r} for /templates/{template}, "
+        raise StepFailed("template fetch", f"the VDR answers Content-Type {kind!r} for /templates/{name}, "
                                            "not 'text/html; charset=utf-8'")
     print(f"PASS template fetch: the VDR sends Content-Type {kind} for the template")
 
 
-def background_file(templates: Path, uri: str) -> Path:
-    """Where the Background goes in the VDR's templates folder, from the address the credential file publishes."""
-    if not uri.startswith(f"{VDR_TEMPLATES}/"):
-        raise StepFailed("setup", f"the published Background address {uri!r} isn't under {VDR_TEMPLATES}/: run "
-                                  "scripts/print-check.sh, which publishes a test address")
-    return templates / uri[len(VDR_TEMPLATES) + 1:]
+def swap(folder: VersionFolder, test_template: Path) -> None:
+    """Put the check's own set in the folder. The folder's other files stay, so only the manifest decides what prints."""
+    (folder.path / TEST_TEMPLATE).write_bytes(test_template.read_bytes())
+    (folder.path / TEST_BACKGROUND).write_bytes(make_background_png(*BACKGROUND_PX))
+    manifest = {"format": "vc-lab-package", "formatVersion": 1, "credentialConfigId": folder.credential,
+                "version": VERSION, "components": {"template": TEST_TEMPLATE, "background": TEST_BACKGROUND}}
+    (folder.path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    print(f"swapped the version folder {folder.name}: its manifest names the test template and a made-up Background; "
+          "Mimoto keeps running")
 
 
-def run(installation: Path, templates: Path, test_template: Path, out: Path, student: str | None,
-        templates_shown: str, thai_note: str) -> None:
+def check_print_fails(ctx: dict, folder: VersionFolder, out: Path) -> None:
+    """With the version folder taken away the print ends with Mimoto's print error, and nothing prints instead."""
+    try:
+        print_once("missing", ctx, out)
+    except StepFailed as e:
+        if e.code != PDF_GENERATION or e.step != "template fetch":
+            raise
+        print(f"PASS template fetch (missing): with {folder.name} taken away the print fails: {e.detail}")
+        return
+    raise StepFailed("template fetch", f"it printed with {folder.name} taken away")
+
+
+def run(installation: Path, templates: Path, kept_in: Path, test_template: Path, out: Path, student: str | None,
+        thai_note: str) -> None:
+    """Every print of the check. When one fails, the folder is left as it is: print-check.sh puts it back at its end."""
     ctx = context(installation, student)
     ctx["thai_note"] = " ".join(thai_note.split())
-    target = templates / ctx["template"]
-    check_vdr(ctx["template"])  # first: a template the VDR doesn't serve is a template fetch failure
-    if MARKER.encode() in target.read_bytes():
-        shown = f"{templates_shown}/{ctx['template']}"
-        raise StepFailed("setup", f"{shown} is still the print check's test template, left by an interrupted run: "
-                                  f"restore it with git checkout -- {shown}")
-    background = background_file(templates, ctx["background_uri"]) if ctx["background_uri"] else None
-    if background is None:
-        raise StepFailed("setup", "the published credential file has no display[0].background_image.uri: run "
-                                  "scripts/print-check.sh, which publishes a test address for the run")
-    made_up = make_background_png(*BACKGROUND_PX)
-    kept = background.read_bytes() if background.exists() else None  # a real Background published here stays
-    if kept == made_up:
-        raise StepFailed("setup", f"{ctx['background_uri']}'s file is still the print check's made-up Background, left "
-                                  "by an interrupted run: delete it, and publish the real one again if there was one")
+    folder = VersionFolder(templates, ctx["credential"], kept_in)
+    check_vdr(folder)  # first: a version folder the VDR doesn't serve is a template fetch failure
     status = _get(f"{MIMOTO}/issuers").status_code
     if status != 200:
         raise StepFailed("setup", f"Mimoto's issuers list answered {status}: run scripts/mimoto-up.sh")
@@ -440,59 +451,46 @@ def run(installation: Path, templates: Path, test_template: Path, out: Path, stu
     if MARKER in text:
         raise StepFailed("template fetch", f"the original print already carries {MARKER}")
 
-    original = target.read_bytes()
-    made_dirs = [d for d in reversed(background.parents) if d != templates and templates in d.parents
-                 and not d.exists()]
-    try:
-        background.parent.mkdir(parents=True, exist_ok=True)
-        background.write_bytes(made_up)
-        target.write_bytes(test_template.read_bytes())  # in place: the VDR's bind mount keeps the same file
-        print(f"swapped the test template onto the VDR as {ctx['template']}, and a made-up Background to "
-              f"{ctx['background_uri']}; Mimoto keeps running")
-        text = print_once("swapped", ctx, out)
-        if MARKER not in text:
-            raise StepFailed("template fetch", "the print after the swap doesn't carry the test template's marker")
-        print(f"PASS template fetch: the swapped template printed at the next print ({MARKER})")
-        check_background_font_and_thai("swapped", (out / "swapped.pdf").read_bytes(), text, ctx)
-        check_charset(ctx["template"])
-        print(f"PASS PDF content (swapped): the course grid holds {check_grid(text, ctx['courses'], ctx['student'])}")
-        off = grid_rows_off_page((out / "swapped.pdf").read_bytes())
-        if off:
-            raise StepFailed("PDF content", f"grid rows are drawn outside the page: {off}")
-        print("PASS PDF content (swapped): every grid row is drawn inside the page")
-    finally:
-        target.write_bytes(original)
-        if kept is None:
-            background.unlink(missing_ok=True)
-        else:
-            background.write_bytes(kept)  # exactly as it was: it's git-ignored, so nothing else holds it
-        for d in reversed(made_dirs):
-            try:
-                d.rmdir()
-            except OSError:
-                pass
-    if target.read_bytes() != original:
-        raise StepFailed("setup", f"{ctx['template']} wasn't restored: git checkout it")
-    print(f"restored the original {ctx['template']}")
+    folder.keep()
+    swap(folder, test_template)
+    text = print_once("swapped", ctx, out)
+    if MARKER not in text:
+        raise StepFailed("template fetch", "the print after the swap doesn't carry the test template's marker")
+    print(f"PASS template fetch: the template the swapped manifest names printed at the next print ({MARKER})")
+    check_background_font_and_thai("swapped", (out / "swapped.pdf").read_bytes(), text, ctx)
+    check_charset(folder)
+    print(f"PASS PDF content (swapped): the course grid holds {check_grid(text, ctx['courses'], ctx['student'])}")
+    off = grid_rows_off_page((out / "swapped.pdf").read_bytes())
+    if off:
+        raise StepFailed("PDF content", f"grid rows are drawn outside the page: {off}")
+    print("PASS PDF content (swapped): every grid row is drawn inside the page")
+
+    shutil.rmtree(folder.path)
+    check_print_fails(ctx, folder, out)
+
+    folder.put_back()
+    print(f"restored the version folder {folder.name}")
+    text = print_once("restored", ctx, out)
+    if MARKER in text:
+        raise StepFailed("template fetch", f"the print after the version folder was put back carries {MARKER}")
+    print(f"PASS template fetch (restored): {folder.name}'s own template prints again")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--installation", type=Path, required=True)
     parser.add_argument("--templates", type=Path, required=True, help="the VDR's templates folder (read-write)")
+    parser.add_argument("--kept", type=Path, required=True, help="where the version folder's copy is kept meanwhile")
     parser.add_argument("--test-template", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--templates-shown", default="the VDR's templates folder",
-                        help="the templates folder as the repository names it, for messages")
     parser.add_argument("--student")
     parser.add_argument("--thai-note", required=True,
                         help="the made-up Thai text print-check.sh published as the credential's notes claim")
     args = parser.parse_args()
-    # As PID 1 in a container Python ignores SIGTERM; exit on it instead, so `docker stop` still restores the
-    # template. A SIGKILL can't be caught: the next run notices the leftover (run()).
+    # As PID 1 in a container Python ignores SIGTERM: exit on it instead, so print-check.sh can put the folder back.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     try:
-        run(args.installation, args.templates, args.test_template, args.out, args.student, args.templates_shown, args.thai_note)
+        run(args.installation, args.templates, args.kept, args.test_template, args.out, args.student, args.thai_note)
     except StepFailed as e:
         print(f"FAIL {e}")
         return 1
