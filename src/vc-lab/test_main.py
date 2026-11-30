@@ -285,8 +285,9 @@ def test_health_and_dashboard() -> None:
 
 
 def test_the_dashboard_asks_export_for_the_config_id_and_the_version_only() -> None:
-    fields = re.findall(r'<input id="(\w+)"', client.get("/").text)
-    assert fields == ["configId", "version"], fields
+    inputs = re.findall(r"<input[^>]*>", client.get("/").text)
+    fields = [field for field in inputs if 'type="file"' not in field and 'type="radio"' not in field]
+    assert len(fields) == 2 and 'id="configId"' in fields[0] and 'id="version"' in fields[1], fields
 
 
 def test_the_server_keeps_no_set() -> None:
@@ -533,7 +534,12 @@ def test_load_refuses_anything_else_with_the_cause() -> None:
         "a listed Background that is missing": (package(**{f"{PACKAGE_DIR}/background.png": None}), "background.png"),
         "no credential file": (package(**{credential_path: None}), credential_path),
         "no sample": (package(**{"sample/sample.json": None}), "sample/sample.json"),
-        "a sample under another name": (package(**{"sample/sample.json": None, "sample/other.json": b"{}"}), "sample/"),
+        "a sample under another name": (
+            package(**{"sample/sample.json": None, "sample/my.json": good["sample/sample.json"]}),
+            "the package lacks 'sample/sample.json'"),
+        "a credential file under another name": (
+            package(**{credential_path: None, "certify/credentials/my.json": good[credential_path]}),
+            f"the package lacks '{credential_path}'"),
         "a credential file without a vc_template": (package(**{credential_path: b"{}"}), "vc_template"),
         "a Background that is no PNG": (package(**{f"{PACKAGE_DIR}/background.png": b"hi"}), "background.png"),
     }

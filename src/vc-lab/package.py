@@ -79,10 +79,10 @@ def read(package: bytes) -> tuple[dict[str, tuple[str, bytes]], Manifest]:
         if manifests[0] != f"{_folder(manifest)}/manifest.json":
             raise ValueError(f"the manifest is at {manifests[0]!r}, not {_folder(manifest)}/manifest.json")
         paths = _paths(manifest)
-        if unlisted := sorted(names - set(paths.values()) - {manifests[0]}):
-            raise ValueError(f"the package holds {unlisted[0]!r}, which its manifest does not list")
         if absent := sorted(set(paths.values()) - names):
             raise ValueError(f"the package lacks {absent[0]!r}")
+        if unlisted := sorted(names - set(paths.values()) - {manifests[0]}):
+            raise ValueError(f"the package holds {unlisted[0]!r}, which its manifest does not list")
         files = {slot: (posixpath.basename(path), z.read(path)) for slot, path in paths.items()}
     LabSet.from_files(files)
     return files, manifest
