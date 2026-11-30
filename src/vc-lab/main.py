@@ -160,8 +160,8 @@ def _render(lab: LabSet, output: Literal["html", "pdf"]) -> bytes:
         # The vc_template through template-sync's own transform: the text Certify stores and evaluates.
         "vcTemplate": base64.b64decode(build_vc_template_base64(lab.credential.value["vc_template"])).decode("utf-8"),
         "credentialFile": lab.credential.value,
-        # $backgroundImage is the Background as a data URI, and empty without one, as the Wallet gives it.
-        "backgroundImage": _data_uri(lab.background.value) if lab.background else "",
+        # $backgroundImage is the Background as a data URI, and null without one, as the Wallet gives it.
+        "backgroundImage": _data_uri(lab.background.value) if lab.background else None,
         "locale": "en",
         "output": output,
     }

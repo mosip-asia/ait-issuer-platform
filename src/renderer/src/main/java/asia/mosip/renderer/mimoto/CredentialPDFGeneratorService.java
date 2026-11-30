@@ -60,7 +60,7 @@ public class CredentialPDFGeneratorService {
 
     /**
      * The HTML ait-mimoto hands iText for an ldp_vc credential with these claims, issued under this metadata: the
-     * template evaluated by Velocity. backgroundImage is the Background, "" for none: it replaces
+     * template evaluated by Velocity. backgroundImage is the Background, null for none: it replaces
      * display[0].background_image.uri, the wallet's card picture.
      */
     public String generateHtml(String credentialTemplate, Map<String, Object> credentialProperties,
