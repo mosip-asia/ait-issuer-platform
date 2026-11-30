@@ -389,10 +389,12 @@ def test_a_bad_config_id_or_version_answers_400_with_the_reason() -> None:
     """Refused as given: a leading or trailing space is not stripped."""
     ids = ["", " ", " example-record", "example-record ", "example-record\n", "Example-Record", "example_record",
            "example--record", "-example", "example-", "../example", "example/record", "ตัวอย่าง"]
-    versions = ["", " ", " v1", "v1 ", "v1\n", "1", "v", "v0", "v01", "V1", "v1.2", "v1/draft", "..", "../x y", "v\u0661"]
+    versions = ["", " ", " v1", "v1 ", "v1\n", "1", "v", "v0", "v01", "V1", "v1.2", "v1/draft", "..", "../x y", "v1\u0661"]
     for field, name, values in (("config_id", "credential configuration id", ids), ("version", "version", versions)):
         for value in values:
-            res = _export(_set(), **{field: value})
+            key = value if field == "config_id" else EXPORT["config_id"]  # so it isn't the key check that refuses
+            credential = ("c.json", _json({**CREDENTIAL, "credential_config_key_id": key}))
+            res = _export(_set(credential=credential), **{field: value})
             assert res.status_code == 400, (field, value, res.status_code)
             assert name in res.json()["detail"] and repr(value) in res.json()["detail"], (field, value, res.text)
         missing = {k: v for k, v in EXPORT.items() if k != field}
