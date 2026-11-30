@@ -86,12 +86,12 @@ def _preview_pdf(files: dict[str, tuple[str, bytes]]) -> Response:
 
 @app.post("/api/package/export")
 async def export_package(request: Request) -> Response:
-    """Export Package: the set (as for a preview) plus config_id, version and vdr_address; answers the Package zip."""
+    """Export Package: the set (as for a preview) plus config_id and version; answers the Package zip."""
     files, params = await _read_form(request, labset.SLOTS, PACKAGE_PARAMS)
     return await run_in_threadpool(_export_package, files, params)
 
 
-PACKAGE_PARAMS = ("config_id", "version", "vdr_address")
+PACKAGE_PARAMS = ("config_id", "version")
 
 
 def _export_package(files: dict[str, tuple[str, bytes]], params: dict[str, str]) -> Response:
@@ -102,9 +102,7 @@ def _export_package(files: dict[str, tuple[str, bytes]], params: dict[str, str])
         zipped = package.export(lab, *(params.get(name, "") for name in PACKAGE_PARAMS))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    name = f"{params['config_id'].strip()}-{params['version'].strip()}-package.zip"
-    ascii_name = name.encode("ascii", "replace").decode("ascii").replace("?", "_").replace('"', "")
-    disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"
+    disposition = f"attachment; filename=\"{params['config_id']}-{params['version']}-package.zip\""
     return Response(zipped, media_type="application/zip", headers={"Content-Disposition": disposition})
 
 
@@ -126,19 +124,19 @@ def _make_background(files: dict[str, tuple[str, bytes]]) -> Response:
 @app.post("/api/package/read")
 async def read_package(request: Request) -> dict[str, Any]:
     """A Package zip in (as the package field); the set it holds out ({set: {slot: {filename, data}}}, data in
-    base64, for the dashboard to hold) with the export it was made for ({export: {configId, version, vdrAddress}})."""
+    base64, for the dashboard to hold) with the export it was made for ({export: {configId, version}})."""
     files, _ = await _read_form(request, ("package",))
     return await run_in_threadpool(_read_package, files)
 
 
 def _read_package(files: dict[str, tuple[str, bytes]]) -> dict[str, Any]:
     try:
-        unpacked, export = package.read(files["package"][1])
+        unpacked, manifest = package.read(files["package"][1])
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"set": {slot: {"filename": name, "data": base64.b64encode(data).decode("ascii")}
                     for slot, (name, data) in unpacked.items()},
-            "export": export}
+            "export": {"configId": manifest.config_id, "version": manifest.version}}
 
 
 def _parse_set(files: dict[str, tuple[str, bytes]]) -> LabSet:
@@ -162,8 +160,7 @@ def _render(lab: LabSet, output: Literal["html", "pdf"]) -> bytes:
         # The vc_template through template-sync's own transform: the text Certify stores and evaluates.
         "vcTemplate": base64.b64decode(build_vc_template_base64(lab.credential.value["vc_template"])).decode("utf-8"),
         "credentialFile": lab.credential.value,
-        # $backgroundImage is the Background as a data URI, and empty without one. Never null: the renderer would fall
-        # back to the credential file's background_image address, which it refuses to load.
+        # $backgroundImage is the Background as a data URI, and empty without one, as the Wallet gives it.
         "backgroundImage": _data_uri(lab.background.value) if lab.background else "",
         "locale": "en",
         "output": output,
@@ -304,13 +301,12 @@ _DASHBOARD = """<!DOCTYPE html>
         <div class="slot">
           <b>Package</b> <span class="ext">.zip</span>
           <div class="hint">The files as they go onto the VDR and into Certify. Load one to get its set back
-            (it replaces all four files); export one when the set is ready. The sample goes in it, marked as not for
-            deployment.</div>
+            (it replaces all four files); export one when the set is ready. The sample goes in it too, and is never
+            placed anywhere.</div>
           <div class="pick"><label>Load Package<input type="file" hidden data-field="package" accept=".zip,application/zip"></label></div>
           <div class="exportform">
             <label>Credential configuration id <input id="configId" placeholder="ait-transcript"></label>
             <label>Version <input id="version" placeholder="v1"></label>
-            <label>VDR address <input id="vdrAddress" placeholder="https://vdr.example.org"></label>
           </div>
         </div>
         <div class="hint" id="busy"></div>
@@ -430,7 +426,6 @@ _DASHBOARD = """<!DOCTYPE html>
             set = {};
             document.getElementById('configId').value = data.export.configId;
             document.getElementById('version').value = data.export.version;
-            document.getElementById('vdrAddress').value = data.export.vdrAddress;
             for (const [slot, f] of Object.entries(data.set)) {
               const bytes = Uint8Array.from(atob(f.data), c => c.charCodeAt(0));
               set[slot] = new File([bytes], f.filename);
@@ -469,13 +464,13 @@ _DASHBOARD = """<!DOCTYPE html>
     document.getElementById('exportPackage').onclick = async () => {
       try {
         const f = form();
-        for (const [name, id] of [['config_id', 'configId'], ['version', 'version'], ['vdr_address', 'vdrAddress']])
+        for (const [name, id] of [['config_id', 'configId'], ['version', 'version']])
           f.append(name, document.getElementById(id).value);
         const res = await fetch('/api/package/export', {method: 'POST', body: f});
         if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(typeof data.detail === 'string' ? data.detail : res.statusText); }
         const link = document.createElement('a');
         link.href = URL.createObjectURL(await res.blob());
-        link.download = document.getElementById('configId').value.trim() + '-' + document.getElementById('version').value.trim() + '-package.zip';
+        link.download = document.getElementById('configId').value + '-' + document.getElementById('version').value + '-package.zip';
         link.click();
         URL.revokeObjectURL(link.href);
       } catch (e) { showError(e.message); }
