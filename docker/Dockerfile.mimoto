@@ -1,4 +1,4 @@
-# ait-mimoto: injistack/mimoto:0.21.0 with one class replaced (src/mimoto/README.md names the change).
+# ait-mimoto: injistack/mimoto:0.21.0 with one class replaced (src/mimoto/README.md names the changes).
 
 # Stage 1: compile the changed class against the libraries and classes inside Mimoto's own jar, and put it into a
 # copy of that jar. Info-ZIP's zip updates the one entry and leaves the rest byte for byte: Spring Boot needs the
