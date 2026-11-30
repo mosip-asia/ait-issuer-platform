@@ -115,16 +115,22 @@ ERROR_STEPS = {
     "resource_not_found": "issuance",
     "signature_verification_failed": "signature check",
 }
-# Mimoto's PDF generation failed. When it got no template from the VDR (neither the credential's nor its fallback
-# credential-template.html), the message is a NullPointerException on the missing template string; a template it
-# fetched but couldn't render (a Velocity error) carries the error's line instead.
+# A failed print is named by its message. Its code is PDF_GENERATION or, when the message holds " --> ", the message's
+# first half: Mimoto cuts it there into code and message. Every Velocity error gives its place in the template. No
+# manifest, no template or a manifest without a key is a null; a web page in the manifest's place isn't JSON, and a
+# VDR that is down answers nothing.
 PDF_GENERATION = "RESIDENT-APP-028"
+NOT_RENDERED = "Credential Template[line"
+NOT_JSON = "Unexpected character ('<'"
+VDR_DOWN = "Api not accessible failure"
 
 
 def failed_step(code: str, message: str) -> str:
-    if code == PDF_GENERATION:
-        return "template fetch" if "is null" in message else "PDF content"
-    return ERROR_STEPS.get(code, "issuance")
+    if NOT_RENDERED in message:
+        return "PDF content"
+    if NOT_JSON in code + message or message == VDR_DOWN or (code == PDF_GENERATION and message.endswith(" is null")):
+        return "template fetch"
+    return "PDF content" if code == PDF_GENERATION else ERROR_STEPS.get(code, "issuance")
 
 
 def download(issuer_id: str, credential: str, redirect_uri: str, code: str, verifier: str) -> bytes:

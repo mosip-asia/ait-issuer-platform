@@ -44,13 +44,51 @@ def _import_print_check():
 _pc = _import_print_check()
 
 
+# What Mimoto answered when a print failed on the running stack (error code, message), word for word up to where a long
+# message goes on. Mimoto cuts an exception's message at " --> " into code and message, so a message that holds one
+# has no code of its own.
+PDF = "RESIDENT-APP-028"
+HTML_MANIFEST = ("Unexpected character ('<' (code 60)): expected a valid value (JSON String, Number, Array, Object or "
+                 "token 'null', 'true' or 'false')\n at [Source: (String)\"<html><")
+NO_MANIFEST_OR_TEMPLATE = {
+    "no version folder": (PDF, 'argument "content" is null'),
+    "no template": (PDF, 'Cannot invoke "String.length()" because "<parameter1>" is null'),
+    "no background key": (PDF, 'Cannot invoke "com.fasterxml.jackson.databind.JsonNode.isNull()" because "background" '
+                               'is null'),
+    "no template key": (PDF, 'Cannot invoke "com.fasterxml.jackson.databind.JsonNode.asText()" because the return '
+                             'value of "com.fasterxml.jackson.databind.JsonNode.get(String)" is null'),
+    "a web page as the manifest": (PDF, HTML_MANIFEST + 'body>hello</body></html>"; line: 1, column: 2]'),
+    "a web page holding a comment": (HTML_MANIFEST + "!-- c", '<body>hello</body></html>"; line: 1, column: 2]'),
+    "the VDR is down": ("RESIDENT-APP-026", "Api not accessible failure"),
+}
+TEMPLATE_NOT_RENDERED = {
+    "undefined variable": (PDF, "Variable $nope has not been set at Credential Template[line 1, column 4]"),
+    "missing claim": (PDF, "Reference $credentialSubject.nmae evaluated to null when attempting to render at "
+                           "Credential Template[line 1, column 4]"),
+    "no Background, drawn anyway": (PDF, "Reference $backgroundImage evaluated to null when attempting to render at "
+                                         "Credential Template[line 1, column 23]"),
+    "reflection": (PDF, "Object 'java.lang.Class' does not contain method forName(java.lang.String) at Credential "
+                        "Template[line 1, column 34]"),
+    "unparsable": (PDF, 'Encountered "<EOF>" at Credential Template[line 1, column 15]\nWas expecting one of:'),
+    "unparsable, a comment refused": ('Encountered "\\"<!-- a', 'b\\"" at Credential Template[line 1, column 19]\n'
+                                                                "Was expecting one of:"),
+    "missing claim, an arrow in its name": ('Reference $rowProperties.get("a', 'b") evaluated to null when attempting '
+                                            "to render at Credential Template[line 1, column 4]"),
+}
+
+
 def test_the_step_a_mimoto_error_code_names() -> None:
     assert _pc.failed_step("invalid_request", "") == "token exchange"
     assert _pc.failed_step("resource_not_found", "") == "issuance"
     assert _pc.failed_step("signature_verification_failed", "") == "signature check"
-    assert _pc.failed_step("RESIDENT-APP-028", "java.lang.NullPointerException: template is null") == "template fetch"
-    assert _pc.failed_step("RESIDENT-APP-028", "Velocity: Encountered at line 3") == "PDF content"
     assert _pc.failed_step("anything-else", "") == "issuance"
+
+
+def test_no_manifest_or_template_is_told_from_a_template_that_could_not_be_rendered() -> None:
+    for case, (code, message) in NO_MANIFEST_OR_TEMPLATE.items():
+        assert _pc.failed_step(code, message) == "template fetch", (case, _pc.failed_step(code, message))
+    for case, (code, message) in TEMPLATE_NOT_RENDERED.items():
+        assert _pc.failed_step(code, message) == "PDF content", (case, _pc.failed_step(code, message))
 
 
 def test_a_template_the_vdr_does_not_serve_is_a_template_fetch_failure_not_a_traceback() -> None:
