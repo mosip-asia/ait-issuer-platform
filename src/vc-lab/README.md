@@ -25,15 +25,15 @@ VC Lab renders nothing itself. It sends the set to the renderer (`src/renderer`,
 
 ## Dashboard and API
 
-The dashboard (`/`) has a file input per slot plus Load Package, the list of loaded files, the preview with a choice of the PDF ("what the Wallet prints") or the HTML ("quick view"), the three fields Export Package asks for (credential configuration id, version, VDR address) and Open PDF, Export Package, Remove background and Clear. Loading a Package fills the three fields from its manifest.
+The dashboard (`/`) has a file input per slot plus Load Package, the list of loaded files, the preview with a choice of the PDF ("what the Wallet prints") or the HTML ("quick view"), the two fields Export Package asks for (credential configuration id, version) and Open PDF, Export Package, Remove background and Clear. Loading a Package fills both from its manifest.
 
 | Call | Does |
 |---|---|
 | `POST /preview` | the set as multipart (`template`, `credential`, `sample`, optional `background`, a PNG); answers the quick view: the HTML the PDF is printed from. The Background is drawn only through the template's `$backgroundImage` |
 | `POST /preview.pdf` | the same set; answers what the Wallet prints: the renderer's PDF |
 | `POST /api/background` | a PDF, PNG or JPEG as the `background` field; answers the Background PNG (`image/png`), or 400 with the reason. The dashboard calls it when a file is chosen and keeps only the PNG |
-| `POST /api/package/export` | the same set, plus the text fields `config_id`, `version` and `vdr_address`; answers the Package zip ([The Package](#the-package)). 409 names what the set lacks, 400 a missing field or an address that is no URL |
-| `POST /api/package/read` | multipart with one `package` (a zip from Export Package); answers `{set: {slot: {filename, data}}, export: {configId, version, vdrAddress}}`, `data` in base64, for the dashboard to hold. 400 for anything but the exported layout |
+| `POST /api/package/export` | the same set, plus the text fields `config_id` and `version`; answers the Package zip ([The Package](#the-package)). 409 names what the set lacks, 400 a config id or version that is missing or breaks its pattern, or a config id that isn't the credential file's key |
+| `POST /api/package/read` | multipart with one `package` (a zip from Export Package); answers `{set: {slot: {filename, data}}, export: {configId, version}}`, `data` in base64, for the dashboard to hold. 400, naming the cause, for anything but [the layout](#the-package) |
 | `GET /health` | liveness |
 
 Rendering needs the template, the credential file and the sample; without them both previews answer 409, naming what is missing. A wrong file answers 400 with the reason. A template Velocity can't evaluate, a sample or mapping Certify would refuse, or a mapping that names a reference the sample lacks (stricter than Certify), answers 422 with the renderer's message (a Velocity error names its line and column). Without `RENDERER_URL` the previews answer 503.
@@ -48,31 +48,36 @@ The Wallet draws a Background only as the template's `$backgroundImage`, a PNG, 
 
 Anything else, or a file that can't be read (a PDF with no pages is one), is refused with the reason. The dashboard sends the upload to `POST /api/background`, keeps the PNG it gets back, and sends that PNG as the `background` slot with every call. The renderer gets it as `backgroundImage` and draws `$backgroundImage`; the logo of the organisation is part of the picture, as the Wallet prints it.
 
-The quick view draws it too, as the same data URI. A template draws the Background only with `$backgroundImage`, which the Wallet fills from the credential file's `display[0].background_image.uri`; one that loads it by its VDR address (`http://vdr.localhost/templates/<...>/background.png`) answers 422 naming it, like any other address. Remove Background drops the slot, and the template previews on plain paper.
+The quick view draws it too, as the same data URI. A template draws the Background only with `$backgroundImage`, which the Wallet fills from the manifest beside the template, and which is empty when there is none; one that loads it by its address (`http://vdr.localhost/templates/<...>/background.png`) answers 422 naming it, like any other address. Remove Background drops the slot, and the template previews on plain paper.
 
 > **A background may be confidential** (an organisation's watermark, seal and signature). It stays in your browser and goes to VC Lab only with each preview, which keeps nothing; another visitor can't get it back. But a deployed VC Lab has no login and is reached over whatever network its address crosses, so send a confidential one only to a VC Lab you trust.
 
 ## The Package
 
-Export Package turns the set into the files the VDR and Certify take, for one credential configuration id and version. It is also your save file: Load Package gives the set back. A Package is not tied to one Installation (ADR 0003): its files keep the local stack's addresses, `http://vdr.localhost` and `http://cdn.localhost`, and template-sync makes the credential file the Installation's (its `VDR_BASE_URL`) when it stores it in Certify. Export also asks for the VDR address (`https://vdr.example.org`; a trailing slash is dropped), but only as a label in `manifest.json`: no file depends on it.
+Export Package turns the set into the files the VDR and Certify take, for one credential configuration id and version. It is also your save file: Load Package gives the set back. A Package is not tied to one Installation (ADR 0003): its files keep the local stack's addresses, `http://vdr.localhost` and `http://cdn.localhost`, and template-sync makes the credential file the Installation's (its `VDR_BASE_URL`) when it stores it in Certify.
 
 ```
+vdr/templates/<config id>/<version>/manifest.json       where the next two are
 vdr/templates/<config id>/<version>/template.html
 vdr/templates/<config id>/<version>/background.png      only when a Background is loaded
-vdr/templates/<config id>/<version>/manifest.json
 certify/credentials/<config id>.json
 sample/sample.json                                      whatever the uploaded sample is called; never deployed
 ```
 
-- `template.html` is the uploaded template, byte for byte. The credential file is the uploaded one, apart from `display[0].background_image.uri` (next points).
+- `manifest.json` says where the template and the Background are, for the Wallet's print and for Load Package. Nothing else is in it, and `background` is a path or `null`, always present:
+  ```json
+  {"format": "vc-lab-package", "formatVersion": 1,
+   "credentialConfigId": "ait-transcript", "version": "v1",
+   "components": {"template": "template.html", "background": "background.png"}}
+  ```
+- Export and Load refuse, without trimming anything, a config id that isn't `^[a-z0-9]+(-[a-z0-9]+)*$`, a version that isn't `^v[1-9][0-9]*$`, and a path that isn't `^[a-z0-9_-]+(/[a-z0-9_-]+)*\.(html|png)$` (`.html` for the template, `.png` for the Background). A path is relative to the manifest; subfolders are fine, `..`, spaces and addresses aren't.
+- The template, the Background and the credential file go in as uploaded, byte for byte. The credential file's `display[0].background_image` is the wallet's card picture and nothing else: VC Lab neither writes nor removes one, and the Background comes only from the manifest.
 - A template loads nothing by address. The Background comes only through `$backgroundImage`; a template's own addresses aren't rewritten anywhere (template-sync rewrites the credential file only), and anything a template loads by address answers 422 in VC Lab.
 - The config id must be the credential file's `credential_config_key_id` (template-sync stores the file under that key); export answers 400 naming both when they differ. Choosing a credential file fills the config id field from its key.
-- With a Background, the credential file's `display[0].background_image.uri` is the fixed path, `http://vdr.localhost/templates/<config id>/<version>/background.png` (other keys of `background_image` stay). Without one, no `background.png` is written, and a `uri` on that fixed path for this config id (any version: a Background since removed) is dropped, with `background_image` if nothing else is left in it. Any other `uri`, such as the hackathon files' card image `http://vdr.localhost/assets/AIT_globe.png`, stays as it was.
-- `manifest.json` holds `format` (`vc-lab-package`), `formatVersion`, `credentialConfigId`, `version`, `vdrAddress` and `components`: one `{role, path, deploy}` for each of `template`, `background`, `credential` and `sample`. The sample has `deploy: false`.
-- Load Package accepts exactly this layout and gives the files back as they are, so the set previews the same as the one exported.
-- Placing the files stays by hand. Mimoto reads the template under a fixed name, `<issuer>-<config id>-template.html`, so copy `template.html` to that name until a version pointer exists.
+- Load Package accepts exactly this layout and refuses anything else in the zip. The template and the Background may be renamed or moved inside the version folder, as long as the manifest says so; the credential file and the sample stay where they are and aren't listed. It gives the files back as they are, so the set previews the same as the one exported.
+- Placing the files stays by hand: copy the version folder, `vdr/templates/<config id>/<version>/`, to `<config id>/<version>/` in the VDR's templates folder, once. The Wallet prints what its manifest says (`v1` for now), and nothing checks a file after that. Replacing one, rolling back, and putting the credential file into Certify are done by hand too.
 
-Placing a Package on the local stack, printing it from the Wallet and comparing the print with VC Lab's PDF is section 6 of [Print from the Wallet](../../docs/guides/print-from-the-wallet.md): the credential file goes in through template-sync, and Certify serves it once recreated. Placing one on dev is that guide's "Running it on dev", item 9.
+Placing a Package on the local stack, printing it from the Wallet and comparing the print with VC Lab's PDF is section 6 of [Print from the Wallet](../../docs/guides/print-from-the-wallet.md): the credential file goes in through template-sync. Placing one on dev is that guide's "Running it on dev", item 9.
 
 ## Templates the preview refuses
 
@@ -97,6 +102,7 @@ docker compose run --rm vc-lab python src/vc-lab/test_main.py   # everything
 src/vc-lab/
 ├── main.py       # the web app: dashboard (which holds the set) and stateless API, rendering through the renderer
 ├── labset.py     # the set a request carries: its slots, parsing and validation
+├── manifest.py   # manifest.json: its shape and the patterns, for export and load
 ├── package.py    # the Package: export a set, read one back
 ├── background.py # the Background: a PDF, PNG or JPEG made into one PNG
 └── test_main.py  # API tests
