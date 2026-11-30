@@ -16,4 +16,4 @@ What may surprise:
 
 It is hard to reverse: the layout is what organisations place on their own VDRs.
 
-Considered: keeping the fixed name and copying the template to it (rejected: the template is there twice, and updating only one copy prints the old one with no error); a symlink from the fixed name to the version folder (rejected: not every static file server has symlinks, and the Background would still come from Certify); an nginx rule that rewrites the fixed name (rejected: it ties the VDR to nginx and leaves the manifest deciding nothing).
+Considered: copying the template to Mimoto's fixed name (rejected: two copies, and if only one is updated the old one prints with no error); a symlink from that name to the version folder, or an nginx rule that points that name at it (rejected: each is set up on the VDR's own server, and the VDR won't always be deployed where Mimoto is, so it must need nothing but plain files at an address; and the printed Background would still come from the credential file's `background_image`, which is the wallet's card picture).
