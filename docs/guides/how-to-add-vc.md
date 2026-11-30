@@ -48,7 +48,7 @@ Before deploying files into Docker containers or databases, the data contract an
 │ 1. Schema (@context)         ──► deploy/<inst>/vdr/contexts/<vc>/v1.json      │
 │ 2. Brand Artwork             ──► deploy/<inst>/vdr/assets/<logo>.png          │
 │ 3. Certify Blueprint         ──► deploy/<inst>/credentials/<vc>.json          │
-│ 4. Printable HTML Template   ──► deploy/<inst>/vdr/templates/<vc>-template.html│
+│ 4. Printable HTML Template   ──► deploy/<inst>/vdr/templates/<vc>/v1/         │
 │ 5. Verification Rules        ──► deploy/base/verify-config.json               │
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -71,7 +71,7 @@ Inji Certify natively supports three primary credential formats defined in OpenI
 ### 0.3 Design Visual Assets & HTML Template
 Credentials typically require two visual presentations:
 1. **Wallet Card Display**: Thumbnail styling in the wallet catalog (`background_color`, `text_color`, logo URI).
-2. **Printable Document / Certificate Layout**: The printable document is an **Apache Velocity HTML template** (e.g. [`deploy/ait/AITUniversity-ait-transcript-template.html`](../../deploy/ait/AITUniversity-ait-transcript-template.html) or [`deploy/base/credential-template.html`](../../deploy/base/credential-template.html)):
+2. **Printable Document / Certificate Layout**: The printable document is an **Apache Velocity HTML template** (e.g. [`deploy/ait/vdr/templates/ait-transcript/v1/template.html`](../../deploy/ait/vdr/templates/ait-transcript/v1/template.html)). A credential configuration can't be printed until its version folder, `deploy/<inst>/vdr/templates/<vc>/v1/` with a `manifest.json` that names the template, is on the VDR ([Print from the Wallet](./print-from-the-wallet.md#9-placing-a-package)). The template:
    - Defines page geometry (`@page { size: A4 portrait; margin: 10mm; }`).
    - Uses `#macro(claimValue $claimName)` and `#claimValue("fieldName")` to bind claims.
    - Embeds `$qrCodeImage` for instant scan-to-verify functionality.
@@ -392,7 +392,7 @@ curl -s http://vcga.localhost/mimoto-issuers-config.json | jq '.issuers[] | {iss
 ### 4.1 What to Configure
 - **Branding**: Configured in Certify's `deploy/<inst>/credentials/<vc>.json` under `display` (wallet automatically reads this).
 - **Display Order**: Configured under `display_order` and `credential_subject` in the credential JSON.
-- **Visual Card (Optional)**: If custom visual printing or styling is required, provide `deploy/base/<Issuer>-<vc-name>-template.html`.
+- **Printed Document**: The wallet's PDF comes from the credential's version folder, `deploy/<inst>/vdr/templates/<vc>/v1/` (section 0.3); without one the print fails.
 
 ### 4.2 How to Validate Wallet Readiness
 

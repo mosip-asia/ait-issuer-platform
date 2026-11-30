@@ -474,8 +474,6 @@ Test harness, not deployed.
 | mount | `/home/mosip/mimoto-default.properties` | `vc-stack/config/mimoto-default.properties` | shared | |
 | mount | `/home/mosip/mimoto-issuers-config.json` | `deploy/<name>/mimoto-issuers-config.json` | installation | |
 | mount | `/home/mosip/mimoto-trusted-verifiers.json` | `vc-stack/config/mimoto-trusted-verifiers.json` | shared | |
-| mount | `/home/mosip/credential-template.html` | `vc-stack/config/credential-template.html` | shared | PDF template |
-| mount | `/home/mosip/AITUniversity-ait-transcript-template.html` | `vc-stack/config/AITUniversity-ait-transcript-template.html` | shared | The transcript's PDF template |
 | mount | `/etc/nginx/conf.d/default.conf` | `vc-stack/nginx.conf` | shared | |
 | port | `4004:3004` | | shared | Internal; not deployed |
 

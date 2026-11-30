@@ -68,12 +68,16 @@ _Avoid_: web wallet (as a deliverable), student catalog, walletless mode
 The PDF the Portal renders from the VC Lab template, carrying a credential in its QR code, verifiable online by the Verifier. The Portal obtains and redeems the credential for it and stores nothing. It always prints with the current template, so a credential issued before a template change prints in the new layout.
 _Avoid_: walletless PDF, printed credential, paper transcript (when the PDF is meant)
 
+**Credential configuration id**:
+The name an Issuer gives one kind of credential it issues, such as `ait-transcript`. It is the `credential_config_key_id` of its credential file, and the folder its template and Background are placed under on the VDR.
+_Avoid_: credential type (that is what the credential itself says it is, such as `AitTranscriptCredential`), scope, config id
+
 **Background**:
 The picture of an organisation's pre-printed paper (watermark, seal, signature) that a printout lays under the template. The Issuer platform ships none: an organisation that wants one publishes it on its own VDR, which makes it public, and that choice is the organisation's.
 _Avoid_: watermark (only one part of it), letterhead, template (the template is the layout drawn over it)
 
 **Package**:
-The files VC Lab exports for one credential type (template, credential file, Background, and a sample record that is not deployed), laid out as they go onto the VDR and into Certify. An organisation places them by hand. VC Lab reads a Package back.
+The files VC Lab exports for one credential configuration id (the manifest, which says where the template and the Background are; the template; the Background, if there is one; the credential file; and a sample record that is not deployed), laid out as they go onto the VDR and into Certify. An organisation places them by hand. VC Lab reads a Package back.
 _Avoid_: download, bundle, zip, set (the set is what VC Lab holds while you edit)
 
 **Pilot**:
