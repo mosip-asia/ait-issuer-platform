@@ -21,7 +21,7 @@
      text compared. It prints every claim Mimoto hands it except notes, which scripts/print-check.sh replaces with a
      Thai text for its run, and the course grid from $credentialSubject (ait-mimoto). -->
 <div class="page">
-#if($backgroundImage && $backgroundImage != "")<img class="background" src="$backgroundImage"/>#end
+#if($backgroundImage)<img class="background" src="$backgroundImage"/>#end
 <div class="content">
 <p>VC-LAB-PARITY-TEMPLATE</p>
 #foreach($claim in $rowProperties.entrySet())
