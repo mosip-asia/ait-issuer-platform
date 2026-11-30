@@ -24,7 +24,6 @@ services:
       - ./deploy/${INSTALLATION}/vdr/templates:/usr/share/nginx/html/templates:ro
       - ./deploy/${INSTALLATION}/vdr/assets:/usr/share/nginx/html/assets:ro
       - ./deploy/base/vdr/assets:/usr/share/nginx/html/base-assets:ro
-      - ./deploy/base/vdr/templates:/usr/share/nginx/html/base-templates:ro
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.vdr.rule=${TRAEFIK_VDR_RULE}"
