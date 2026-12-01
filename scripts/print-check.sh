@@ -4,9 +4,14 @@
 # ==============================================================================
 # Run from the repository root after scripts/mimoto-up.sh. It runs src/tools/print_check.py in the ait-vc image,
 # which reaches Keycloak, Certify, the VDR, the mock Adapter and Mimoto through Traefik by their *.localhost names.
-# For the second print it swaps tests/fixtures/print-check-template.html onto the VDR under the credential's
-# template name, and puts the original back. The PDFs are kept in a temporary folder the output names.
-# First the check publishes a test copy of the credential files to the local stack only (template-sync, then Certify
+# It prints with the credential's version folder on the VDR (deploy/<installation>/vdr/templates/<credential
+# configuration id>/v1/) as it is, swapped for a manifest naming tests/fixtures/print-check-template.html and a made-up
+# Background, taken away, and put back byte for byte. The PDFs are kept in a temporary folder the output names.
+# A run killed part way leaves the folder swapped or gone: the next run puts it back before anything else, from the
+# copy kept in deploy/<installation>/print-check-kept/. It can't tell what you changed in the folder in between, so it
+# first moves what it finds there to deploy/<installation>/print-check-saved/<credential configuration id>-<n>/, says
+# so, and never touches that again.
+# For the prints it publishes a test copy of the credential files to the local stack only (template-sync, then Certify
 # restarts), and on exit puts the committed files back (below). A credential issued in between carries the copy's
 # edits; the committed files are never changed.
 #
@@ -24,6 +29,19 @@ done
 INSTALLATION=$(env_value INSTALLATION)
 IMAGE_TAG=$(env_value IMAGE_TAG)
 INST=deploy/$INSTALLATION
+
+# One print check at a time in this checkout, from here to the end of finish: a second one would end the first one's
+# container and put back a folder the first is still using. The lock is on descriptor 9 of this shell and nothing else
+# (every command that can take its time is started with 9 closed), so it is free once the script is gone, SIGKILL
+# included, though its container may run on: then the next run must get past here and put the folder back.
+# Through Python because not every host has flock(1). The file (git-ignored, not under vdr/) is never deleted: a lock
+# on a deleted file would keep nobody out.
+exec 9>>.print-check.lock
+python3 -c "
+import fcntl, sys
+try: fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError: sys.exit('FAIL setup: another print check is running in this checkout: wait until it ends')"
+
 OUT=$(mktemp -d)
 CERTIFY=http://issuer.localhost
 IMAGE=ghcr.io/mosip-asia/ait-vc:${IMAGE_TAG:-latest}
@@ -32,6 +50,12 @@ IMAGE=ghcr.io/mosip-asia/ait-vc:${IMAGE_TAG:-latest}
 # fonts-tlwg-loma-ttf at run time, so no font is committed. It lives in a git-ignored folder of the VDR's templates
 # and is removed afterwards. src/tools/print_check.py's FONT_NAME and the test template name this font.
 FONT_DIR=$INST/vdr/templates/print-check
+# The version folder's copy while it is swapped (src/tools/version_folder.py): not under vdr/, which the VDR serves, nor
+# in FONT_DIR, which finish deletes before anything has been put back. Git-ignored.
+KEPT=$INST/print-check-kept
+# The check's container, by name: after a SIGKILL of this script it runs on, and would change the folder while or after
+# the next run puts it back.
+CONTAINER=print-check-$INSTALLATION
 PUBLISHED=0
 # A made-up Thai text for the transcript's notes claim. It goes into the published copy of the credential file only
 # (below), so Certify signs it and Mimoto prints it, and no shared demo data carries Thai.
@@ -41,13 +65,13 @@ THAI_NOTE='ทดสอบภาษาไทย (made-up)'
 compose() { COMPOSE_PATH_SEPARATOR=: COMPOSE_FILE="$(env_value COMPOSE_FILE):compose.mimoto.yaml" docker compose "$@"; }
 quiet() {  # run a command, showing its output only when it fails
   local output
-  output=$("$@" 2>&1) || { echo "$output" >&2; return 1; }
+  output=$(exec 9>&-; "$@" 2>&1) || { echo "$output" >&2; return 1; }
 }
 wait_certify() {
   local i
   for i in $(seq 1 60); do
-    curl -sf -o /dev/null --max-time 5 "$CERTIFY/.well-known/openid-credential-issuer" && return 0
-    sleep 5
+    curl -sf -o /dev/null --max-time 5 "$CERTIFY/.well-known/openid-credential-issuer" 9>&- && return 0
+    sleep 5 9>&-
   done
   echo "print-check: Certify didn't answer within 300s" >&2; return 1
 }
@@ -64,47 +88,40 @@ restore() {  # the committed credential files back into Certify; fails when it c
     return 1
   fi
 }
+put_back() {  # the version folder as it was before this run; with a folder to save in, before an earlier one killed
+  mkdir -p "$KEPT" \
+    && quiet docker rm -f "$CONTAINER" \
+    && python3 src/tools/version_folder.py "$INST/vdr/templates" "$CREDENTIAL" "$KEPT" "$@" 9>&- \
+    && rmdir "$KEPT" && return 0
+  echo "print-check: couldn't put the version folder $CREDENTIAL back; its copy is in $KEPT" >&2; return 1
+}
 TEST_CREDENTIALS=""
-finish() {  # the exit status stays the check's own, or becomes 1 when the restore failed
+finish() {  # the exit status stays the check's own, or becomes 1 when a restore failed
   local rc=$?
+  put_back || [ "$rc" -ne 0 ] || rc=1
   rm -rf "$FONT_DIR"
   restore || [ "$rc" -ne 0 ] || rc=1
   [[ -z $TEST_CREDENTIALS ]] || rm -rf "$TEST_CREDENTIALS"
   exit "$rc"
 }
+CREDENTIAL=$(python3 -c "import json,sys; print(next(e['credentialConfig'] for e in json.load(open(sys.argv[1])) if e.get('printCheck')))" "$INST/smoke.json") \
+  || { echo "FAIL setup: $INST/smoke.json marks no entry with printCheck" >&2; exit 1; }
+put_back "$INST/print-check-saved"
 trap finish EXIT
 trap 'exit 130' INT TERM
 
-# The check publishes a copy of the credential files for the run, and finish puts them back as git has them:
-#  - the transcript's notes claim becomes a made-up Thai text (vc_template.credentialSubject.notes);
-#  - the file git tracks may have no Background address (a deployment's VDR may hold no Background), or one that isn't
-#    on the local VDR (null, empty, another host), so unless it has an address on the local VDR,
-#    display[0].background_image points at the VDR's templates folder, where the print check places its
-#    made-up Background: <VDR>/templates/<credential configuration id>/background.png.
-# The copy is made once (test_credentials) and every edit changes it in place; publish_test_credentials then syncs it
-# and restarts Certify.
-CREDENTIAL=$(python3 -c "import json,sys; print(next(e['credentialConfig'] for e in json.load(open(sys.argv[1])) if e.get('mimotoTemplate')))" "$INST/smoke.json")   || { echo "FAIL setup: $INST/smoke.json names no mimotoTemplate" >&2; exit 1; }
-certify_reports_display() {  # succeeds when Certify's metadata gives the credential's display (it is up and knows the id)
-  curl -sf "$CERTIFY/.well-known/openid-credential-issuer" | python3 -c "
+# The check publishes a copy of the credential files for the run, and finish puts them back as git has them: the
+# transcript's notes claim becomes a made-up Thai text (vc_template.credentialSubject.notes).
+certify_knows_credential() {  # succeeds when Certify's metadata lists the credential (it is up and knows the id)
+  curl -sf "$CERTIFY/.well-known/openid-credential-issuer" 9>&- | python3 -c "
 import json,sys
-json.load(sys.stdin)['credential_configurations_supported'][sys.argv[1]]['display'][0]" "$CREDENTIAL"
+json.load(sys.stdin)['credential_configurations_supported'][sys.argv[1]]" "$CREDENTIAL" 9>&-
 }
 test_credentials() {
   [[ -z $TEST_CREDENTIALS ]] || return 0
   TEST_CREDENTIALS=$(mktemp -d)
   cp "$INST"/certify/credentials/*.json "$TEST_CREDENTIALS"/
   chmod -R a+rX "$TEST_CREDENTIALS"
-}
-add_background_address() {  # the copy's display[0].background_image, unless the file git holds has an address on the local VDR
-  python3 -c "
-import json,sys
-p=sys.argv[1]+'/'+sys.argv[2]+'.json'
-c=json.load(open(p,encoding='utf-8'))
-vdr='http://vdr.localhost/templates/'
-uri=(c['display'][0].get('background_image') or {}).get('uri')
-if not (isinstance(uri,str) and uri.startswith(vdr)):
-    c['display'][0]['background_image']={'uri':vdr+sys.argv[2]+'/background.png'}
-json.dump(c,open(p,'w',encoding='utf-8'),indent=2)" "$TEST_CREDENTIALS" "$CREDENTIAL"
 }
 set_thai_note() {  # the copy's notes claim: a literal in place of ${notes}, so the Adapter's data is untouched
   python3 -c "
@@ -121,12 +138,11 @@ publish_test_credentials() {
   wait_certify
 }
 # Stop before anything is published when Certify is down or doesn't know the credential id.
-certify_reports_display   || { echo "FAIL setup: couldn't read $CREDENTIAL's display from Certify's metadata at $CERTIFY: is the stack up?" >&2; exit 1; }
+certify_knows_credential || { echo "FAIL setup: couldn't read $CREDENTIAL from Certify's metadata at $CERTIFY: is the stack up?" >&2; exit 1; }
 test_credentials
-add_background_address
 set_thai_note
 publish_test_credentials
-echo "published a test copy of $CREDENTIAL with a Background address and a Thai notes claim (restored afterwards)"
+echo "published a test copy of $CREDENTIAL with a Thai notes claim (restored afterwards)"
 
 # The font, from the Debian package inside the ait-vc image's own base.
 mkdir -p "$FONT_DIR"
@@ -134,24 +150,27 @@ docker run --rm --user root -v "$PWD/$FONT_DIR:/font" -e "OWNER=$(id -u):$(id -g
   apt-get update -qq >/dev/null && apt-get install -y -qq --no-install-recommends fonts-tlwg-loma-ttf >/dev/null &&
   cp /usr/share/fonts/truetype/tlwg/Loma.ttf /font/thai-font.ttf &&
   cp /usr/share/doc/fonts-tlwg-loma-ttf/copyright /font/thai-font.copyright &&
-  chown -R "$OWNER" /font' >/dev/null \
+  chown -R "$OWNER" /font' >/dev/null 9>&- \
   || { echo "FAIL setup: couldn't take the Thai font from Debian's fonts-tlwg-loma-ttf (is the network up?)" >&2; exit 1; }
 echo "Thai font: $(wc -c < "$FONT_DIR/thai-font.ttf") bytes from Debian's fonts-tlwg-loma-ttf"
 
-docker run --rm --user "$(id -u):$(id -g)" \
+mkdir -p "$KEPT"
+docker run --rm --name "$CONTAINER" --user "$(id -u):$(id -g)" \
   --add-host auth.localhost:host-gateway --add-host issuer.localhost:host-gateway \
   --add-host vdr.localhost:host-gateway --add-host adapter.localhost:host-gateway \
   --add-host mimoto.localhost:host-gateway \
   -v "$PWD/src/tools/print_check.py:/check/print_check.py:ro" \
+  -v "$PWD/src/tools/version_folder.py:/check/version_folder.py:ro" \
   -v "$PWD/tests/fixtures/print-check-template.html:/check/template.html:ro" \
   -v "$PWD/$INST/smoke.json:/installation/smoke.json:ro" \
   -v "$PWD/$INST/mock/keycloak-realm.json:/installation/mock/keycloak-realm.json:ro" \
   -v "$PWD/$INST/vcga/issuers.json:/installation/vcga/issuers.json:ro" \
   -v "$PWD/$INST/vdr/templates:/templates" \
+  -v "$PWD/$KEPT:/kept" \
   -v "$OUT:/out" \
   "ghcr.io/mosip-asia/ait-vc:${IMAGE_TAG:-latest}" \
-  python /check/print_check.py --installation /installation --templates /templates \
-    --test-template /check/template.html --out /out --templates-shown "$INST/vdr/templates" --thai-note "$THAI_NOTE" ${1:+--student "$1"} \
+  python /check/print_check.py --installation /installation --templates /templates --kept /kept \
+    --test-template /check/template.html --out /out --thai-note "$THAI_NOTE" ${1:+--student "$1"} 9>&- \
   && status=0 || status=$?
 echo "PDFs: $OUT"
 exit "$status"

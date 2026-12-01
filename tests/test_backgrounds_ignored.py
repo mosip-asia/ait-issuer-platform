@@ -27,26 +27,26 @@ def ignored(path: str) -> bool:
 
 def test_a_background_under_the_templates_folder_is_ignored() -> None:
     for path in (
-        f"{TEMPLATES}/ait-transcript/background.png",  # where display[0].background_image.uri points
-        f"{TEMPLATES}/ait-transcript/background.jpg",
-        f"{TEMPLATES}/ait-transcript/background.jpeg",
+        f"{TEMPLATES}/ait-transcript/v1/background.png",  # where Export Package's manifest names it
+        f"{TEMPLATES}/ait-transcript/v1/background.jpg",
+        f"{TEMPLATES}/ait-transcript/v1/background.jpeg",
         f"{TEMPLATES}/background.png",
-        f"{TEMPLATES}/a/b/paper.png",
-        f"{TEMPLATES}/ait-transcript/background.PNG",  # Linux is case-sensitive
-        f"{TEMPLATES}/ait-transcript/background.JPG",
-        f"{TEMPLATES}/ait-transcript/background.JPEG",
-        f"{TEMPLATES}/ait-transcript/background.Png",  # any mix of cases
-        f"{TEMPLATES}/ait-transcript/b.jPg",
-        f"{TEMPLATES}/ait-transcript/b.JpEg",
-        f"{TEMPLATES}/ait-transcript/background.pdf",  # VC Lab takes a PDF Background
-        f"{TEMPLATES}/ait-transcript/background.PDF",
-        f"{TEMPLATES}/ait-transcript/background.webp",
-        f"{TEMPLATES}/ait-transcript/background.WebP",
-        f"{TEMPLATES}/ait-transcript/background.gif",
-        f"{TEMPLATES}/ait-transcript/background.GIF",
-        f"{TEMPLATES}/ait-transcript/background.svg",
-        f"{TEMPLATES}/ait-transcript/background.SvG",
-        "deploy/another-installation/vdr/templates/ait-transcript/background.png",
+        f"{TEMPLATES}/ait-transcript/v1/a/paper.png",
+        f"{TEMPLATES}/ait-transcript/v1/background.PNG",  # Linux is case-sensitive
+        f"{TEMPLATES}/ait-transcript/v1/background.JPG",
+        f"{TEMPLATES}/ait-transcript/v1/background.JPEG",
+        f"{TEMPLATES}/ait-transcript/v1/background.Png",  # any mix of cases
+        f"{TEMPLATES}/ait-transcript/v1/b.jPg",
+        f"{TEMPLATES}/ait-transcript/v1/b.JpEg",
+        f"{TEMPLATES}/ait-transcript/v1/background.pdf",  # VC Lab takes a PDF Background
+        f"{TEMPLATES}/ait-transcript/v1/background.PDF",
+        f"{TEMPLATES}/ait-transcript/v1/background.webp",
+        f"{TEMPLATES}/ait-transcript/v1/background.WebP",
+        f"{TEMPLATES}/ait-transcript/v1/background.gif",
+        f"{TEMPLATES}/ait-transcript/v1/background.GIF",
+        f"{TEMPLATES}/ait-transcript/v1/background.svg",
+        f"{TEMPLATES}/ait-transcript/v1/background.SvG",
+        "deploy/another-installation/vdr/templates/ait-transcript/v1/background.png",
     ):
         assert ignored(path), f"git doesn't ignore {path}"
 
@@ -69,14 +69,17 @@ def test_a_font_under_the_templates_folder_is_ignored() -> None:
         assert ignored(path), f"git doesn't ignore {path}"
 
 
-def test_the_print_checks_font_folder_is_ignored() -> None:
+def test_the_print_checks_font_folder_kept_copy_and_lock_are_ignored() -> None:
     assert ignored(f"{TEMPLATES}/print-check/thai-font.ttf")
+    assert ignored("deploy/ait/print-check-kept/ait-transcript/template.html")
+    assert ignored("deploy/ait/print-check-saved/ait-transcript-1/template.html")
+    assert ignored(".print-check.lock")
 
 
 def test_templates_and_brand_assets_are_not_ignored() -> None:
     for path in (
-        f"{TEMPLATES}/AITUniversity-ait-transcript-template.html",
-        "deploy/base/vdr/templates/credential-template.html",  # Mimoto's fallback template, which the overlay mounts
+        f"{TEMPLATES}/ait-transcript/v1/manifest.json",
+        f"{TEMPLATES}/ait-transcript/v1/template.html",
         "deploy/ait/vdr/assets/AIT_globe.png",  # the logo: brand assets are committed
     ):
         assert not ignored(path), f"git ignores {path}"

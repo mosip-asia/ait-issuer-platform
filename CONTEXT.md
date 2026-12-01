@@ -49,7 +49,7 @@ The stock Inji Verify deployed with the Issuer platform as the reference way to 
 _Avoid_: web verifier, universal verifier, Cloud Run verifier
 
 **VC Lab**:
-The Issuer platform's template authoring and publishing: the files and the publish step that change how a credential is shaped, printed and displayed.
+The Issuer platform's template workshop: it previews a credential's template, credential file and Background as a Wallet prints them, and exports them as a Package. It publishes nothing: an organisation places the Package by hand.
 _Avoid_: Card Display Lab, presentation template designer
 
 **Adapter**:
@@ -68,9 +68,17 @@ _Avoid_: web wallet (as a deliverable), student catalog, walletless mode
 The PDF the Portal renders from the VC Lab template, carrying a credential in its QR code, verifiable online by the Verifier. The Portal obtains and redeems the credential for it and stores nothing. It always prints with the current template, so a credential issued before a template change prints in the new layout.
 _Avoid_: walletless PDF, printed credential, paper transcript (when the PDF is meant)
 
+**Credential configuration id**:
+The name an Issuer gives one kind of credential it issues, such as `ait-transcript`. It is the `credential_config_key_id` of its credential file, and the folder its template and Background are placed under on the VDR.
+_Avoid_: credential type (when the id is meant; the type is what the credential says it is, such as `AitTranscriptCredential`, and is what a Checklist is set for), scope
+
 **Background**:
 The picture of an organisation's pre-printed paper (watermark, seal, signature) that a printout lays under the template. The Issuer platform ships none: an organisation that wants one publishes it on its own VDR, which makes it public, and that choice is the organisation's.
 _Avoid_: watermark (only one part of it), letterhead, template (the template is the layout drawn over it)
+
+**Package**:
+The files VC Lab exports for one credential configuration id (the manifest, which says where the template and the Background are; the template; the Background, if there is one; the credential file; and a sample record that is not deployed), laid out as they go onto the VDR and into Certify. An organisation places them by hand. VC Lab reads a Package back.
+_Avoid_: download, bundle, zip, set (the set is what VC Lab holds while you edit)
 
 **Pilot**:
 The first issuance to real people: a small group of students chosen by the registrar's office, given a wallet claim and a hard copy from real records. Pilot credentials carry no compatibility promise and may be revoked.
