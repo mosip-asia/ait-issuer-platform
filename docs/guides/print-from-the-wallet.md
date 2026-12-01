@@ -36,11 +36,11 @@ Everything here is local. The Mimoto overlay (`compose.mimoto.yaml`) is never us
 ```bash
 git clone https://github.com/mosip-asia/ait-issuer-platform.git ait-transcript
 cd ait-transcript
-git switch feat/print-from-the-manifest
+git switch feat/vc-lab-prints-like-wallet
 cp .env.example .env
 ```
 
-Until this work is merged into `dev`, it is on `feat/print-from-the-manifest`, the branch the third line switches to. Once it is merged, make that line `git switch dev`, whichever branch the clone starts on.
+Until this work is merged into `dev`, it is on `feat/vc-lab-prints-like-wallet`, the branch the third line switches to. Once it is merged, make that line `git switch dev`, whichever branch the clone starts on.
 
 The `.env` lines. Change these three and leave the rest as the example has them:
 
