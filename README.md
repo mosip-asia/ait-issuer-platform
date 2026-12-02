@@ -70,7 +70,7 @@ Under [RFC 6761](https://tools.ietf.org/html/rfc6761), every modern operating sy
 | **Inji Web Wallet** | [http://wallet.localhost](http://wallet.localhost) | `3004` | Holder digital wallet to claim, view, and export credentials |
 | **Credential Verifier** | [http://verifier.localhost](http://verifier.localhost) | `8000` | Branded verifier UI with camera QR scanner & JSON drag-and-drop |
 | **Inji Certify** | [http://issuer.localhost](http://issuer.localhost) | `80` | OpenID4VCI credential issuer engine & discovery metadata |
-| **Certify Swagger UI** | [http://issuer.localhost/v1/certify/swagger-ui/index.html](http://issuer.localhost/v1/certify/swagger-ui/index.html) | `80` | Interactive API exploration & Pre-Authorized Code testing |
+| **Certify API docs** | not public: `docker compose exec -T nginx curl -s http://certify:8090/v1/certify/v3/api-docs` | — | Every Certify route; the public entry forwards only wallet and verifier routes |
 | **Keycloak IAM** | [http://auth.localhost](http://auth.localhost) | `8080` | Identity provider & token authority ([Admin Console](http://auth.localhost/admin/): `admin` / `admin`) |
 | **SIS Adapter** | [http://adapter.localhost](http://adapter.localhost) | `8000` | Mock SIS student record API (`/student/{sub}/transcript`) |
 | **Clearance Gateway** | [http://gateway.localhost](http://gateway.localhost) | `8000` | Institutional checklist evaluator (`/evaluations`) |
@@ -150,12 +150,14 @@ Credential blueprints are declarative JSON files under `deploy/<installation>/cr
 
 ### Inner Loop 4: Headless API Exploration & Swagger UI
 You do not need Keycloak or a wallet to test Certify endpoints:
-- **Interactive Swagger UI:** [http://issuer.localhost/v1/certify/swagger-ui/index.html](http://issuer.localhost/v1/certify/swagger-ui/index.html)
-- **OpenAPI 3.0 Documentation:** [http://issuer.localhost/v1/certify/v3/api-docs](http://issuer.localhost/v1/certify/v3/api-docs)
+- **OpenAPI 3.0 Documentation**, from inside the Compose network (the public entry `issuer.localhost` forwards only the routes wallets and verifiers call, so Swagger UI is not reachable there):
+  ```bash
+  docker compose exec -T nginx curl -s http://certify:8090/v1/certify/v3/api-docs | jq '.paths | keys'
+  ```
 - **Pre-Authorized Issuance via cURL:**
   ```bash
-  # 1. Stage issuance offer:
-  OFFER_URI=$(curl -s -X POST http://issuer.localhost/v1/certify/pre-authorized-data \
+  # 1. Stage issuance offer (inside the Compose network: the public entry refuses pre-authorized-data):
+  OFFER_URI=$(docker compose exec -T nginx curl -s -X POST http://certify:8090/v1/certify/pre-authorized-data \
     -H "Content-Type: application/json" \
     -d '{"credential_configuration_id": "ait-transcript", "claims": {"registrationNo": "st120001"}}' \
     | jq -r .credential_offer_uri)
