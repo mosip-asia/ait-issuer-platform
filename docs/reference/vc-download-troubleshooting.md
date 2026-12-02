@@ -121,7 +121,7 @@ Unauthenticated requests hit Spring Security's default-deny rule first and got C
 **Verify:**
 
 ```sh
-TOKEN="<a real bearer token from a fresh claim attempt — see certify-nginx access log>"
+TOKEN="<a real bearer token from a fresh claim attempt — copy it from the wallet's request in the browser's developer tools>"
 curl -s -X POST http://localhost:9091/v1/certify/issuance/credential \
   -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" -d '{}'
 # should now return a real Certify validation error (e.g. {"error":"invalid_proof",...}),
