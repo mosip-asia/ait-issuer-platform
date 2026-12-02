@@ -177,9 +177,9 @@ It serves Certify's public paths and its own `vp_request_config.json`. It is no 
 
 | Kind | Name | Source | Scope | Notes |
 |---|---|---|---|---|
-| mount | `/etc/nginx/conf.d/default.conf` | `vc-stack/certify-nginx.conf` | shared | Routes `/v1/certify/`, `/.well-known/did.json` and `/.well-known/openid-credential-issuer` to Certify, `/contexts/` to `vdr`, and `/vp_request_config.json` to the file below. Its access log records `Authorization` headers (format `authdebug`), which a deployment drops |
+| mount | `/etc/nginx/conf.d/default.conf` | `vc-stack/certify-nginx.conf` | shared | Routes `/v1/certify/`, `/.well-known/did.json` and `/.well-known/openid-credential-issuer` to Certify, `/contexts/` to `vdr`, and `/vp_request_config.json` to the file below. Under `/v1/certify/` it forwards only `.well-known/`, `issuance/`, `credentials/status-list/`, `credential-offer-data/`, `oauth/token`, `oauth/iar` and `rendering-template/`, and answers 404 for the rest; its access log records no `Authorization` header |
 | mount | `/config/server/vp_request_config.json` | `vc-stack/config/vp_request_config.json` | shared | Read-only; Certify's `mosip.certify.vp-request.config-file-url` |
-| port | `9091:80` | | shared | Internal: the ingress carries the public paths ([Ingress the Issuer needs](#ingress-the-issuer-needs)). The Portal calls it in the network, `bootstrap.sh` and `issuer-smoke.sh` on the host. Never public beyond those paths: `/v1/certify/` forwards every Certify API |
+| port | `9091:80` | | shared | Internal: the ingress carries the public paths ([Ingress the Issuer needs](#ingress-the-issuer-needs)). The Portal calls it in the network, `bootstrap.sh` and `issuer-smoke.sh` on the host. Never public beyond those paths |
 
 ### `vdr`
 
@@ -385,7 +385,7 @@ Everything the demo needs besides the Issuer, Verify and the Adapter: the stand-
 
 **Needs from the other deployments:**
 
-- **The Issuer's services**, by name on the shared Docker network: `certify-nginx` (the Portal's ledger-search, status-list and revoke calls; Mimoto's metadata fetch; `public-gateway`'s `/.well-known/` route), `certify` (`public-gateway`'s `/v1/certify/` route), `vdr` (`/contexts/`) and, from Verify, `verify-service` (`/v1/verify/`). `public-gateway` starts only after those exist.
+- **The Issuer's services**, by name on the shared Docker network: `certify-nginx` (Mimoto's metadata fetch; `public-gateway`'s `/.well-known/` route), `certify` (the Portal's ledger-search, status-list and revoke calls, at `certify:8090`; `public-gateway`'s `/v1/certify/` route), `vdr` (`/contexts/`) and, from Verify, `verify-service` (`/v1/verify/`). `public-gateway` starts only after those exist.
 - **The Authorization Server**: `authorization-server.env`, the same five settings the Issuer reads, so Demo holds the same values (the stand-in's by default).
 - **URLs**: `CERTIFY_PUBLIC_BASE_URL`, read by the issuer-list render, and `INJI_VERIFY_URL`, the Verify UI's public URL, for the Portal's links.
 - **The Gateway token**: not needed.

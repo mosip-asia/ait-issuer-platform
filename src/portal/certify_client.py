@@ -14,7 +14,8 @@ from typing import Any
 
 import httpx
 
-CERTIFY_BASE_URL = os.environ.get("CERTIFY_BASE_URL", "http://certify-nginx/v1/certify")
+# Certify itself, not certify-nginx: the public entry forwards only wallet and verifier routes.
+CERTIFY_BASE_URL = os.environ.get("CERTIFY_BASE_URL", "http://certify:8090/v1/certify")
 CERTIFY_DID_URL = os.environ.get("CERTIFY_DID_URL", "http://certify-nginx/.well-known/did.json")
 CREDENTIAL_TYPE = "AitTranscriptCredential,VerifiableCredential"
 
