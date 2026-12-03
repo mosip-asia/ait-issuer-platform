@@ -50,5 +50,6 @@ Revocation acts on credentials already issued. Stopping future issues is the SIS
 ## Related
 
 - [Print from the Wallet](../guides/print-from-the-wallet.md): the hard copy and its QR on the local stack
+- [Search, revoke and restore from the Admin Portal](../guides/revoke-from-the-portal.md): the revoke and restore on the local stack, checked against the Verifier
 - [Transcript credential design](./transcript-credential.md): the template the status entry lives in
 - [Configuration contract](../project/issuer-v0.1/configuration-contract.md): the job's settings and the Portal's
