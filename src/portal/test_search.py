@@ -282,6 +282,18 @@ def test_issue_dates_render_in_the_configured_zone() -> None:
     assert "2026-12-01 08:30 JST" in row, row
 
 
+def test_each_issue_date_carries_its_utc_value_for_sorting_and_the_page_has_a_credential_id_filter() -> None:
+    c = _registrar()
+    r = c.get("/registrar", params={"field": "tokenSub", "value": "st900001"})
+    tables = _tables(r.text)
+    # The displayed text is Tokyo time with a zone label; the sort value is the ledger's UTC instant.
+    assert 'data-sort="2026-12-02T08:03:58.642+00:00"' in _row_html(tables["AIT Transcript"], "aaaa1111")
+    assert 'data-sort="2026-11-30T23:30:00.000+00:00"' in _row_html(tables["Example Badge"], "cccc3333")
+    assert r.text.count('id="credential-filter"') == 1
+    # With no results there is nothing to filter.
+    assert 'id="credential-filter"' not in c.get("/registrar").text
+
+
 SEARCH = {"field": "tokenSub", "value": "st900001"}
 
 
@@ -407,6 +419,7 @@ def main() -> None:
     test_an_empty_result_says_found_nothing()
     test_an_unreachable_certify_says_so_and_not_found_nothing()
     test_issue_dates_render_in_the_configured_zone()
+    test_each_issue_date_carries_its_utc_value_for_sorting_and_the_page_has_a_credential_id_filter()
     test_the_portal_refuses_to_start_without_searchable_fields_naming_the_setting()
     test_an_active_row_offers_revoke_a_revoked_row_restore_and_a_not_revocable_row_neither()
     test_revoke_sends_status_true_for_the_chosen_credential_only_and_shows_the_notice()

@@ -21,6 +21,7 @@ STATUS_NOTICE = "The change reaches Verifiers at the next minute mark, 0 to 60 s
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 TEMPLATES.env.filters["local_time"] = lambda value: times.display(value, ZONE)
 TEMPLATES.env.filters["ledger_time"] = times.ledger_issue_date
+TEMPLATES.env.filters["sort_value"] = times.sort_value
 
 app = FastAPI(title="AIT Transcript VC Demo")
 

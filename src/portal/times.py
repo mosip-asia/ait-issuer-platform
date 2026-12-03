@@ -34,6 +34,11 @@ def ledger_issue_date(value: str) -> datetime:
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
 
+def sort_value(dt: datetime) -> str:
+    """A time as a fixed-width UTC string, so the page can sort issue dates by instant and not by displayed text."""
+    return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds")
+
+
 def now_iso() -> str:
     """Now, in UTC, as the Portal stores it."""
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()

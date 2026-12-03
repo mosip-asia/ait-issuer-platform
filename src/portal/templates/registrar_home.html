@@ -89,15 +89,22 @@
   <p class="error">Couldn't reach Certify, so nothing was searched. This doesn't mean the student has no credentials. Try again in a minute. ({{ certify_error }})</p>
   {% endif %}
   {% if results is not none %}
+  <p class="filter"><label>Filter by credential ID
+    <input type="text" id="credential-filter" autocomplete="off" placeholder="part of a credential ID"></label></p>
+  <style>
+    table.sortable th[data-sortable] { cursor: pointer; user-select: none; }
+    table.sortable th[aria-sort="ascending"]::after { content: " B2"; }
+    table.sortable th[aria-sort="descending"]::after { content: " BC"; }
+  </style>
   {% for table in results %}
   <h3 class="configuration">{{ table.name }}</h3>
   {% if table.rows %}
-  <table>
+  <table class="sortable">
     <thead>
       <tr>
-        <th>Credential ID</th>
-        <th>Issued</th>
-        <th>State</th>
+        <th data-sortable>Credential ID</th>
+        <th data-sortable>Issued</th>
+        <th data-sortable>State</th>
         <th></th>
       </tr>
     </thead>
@@ -105,7 +112,7 @@
       {% for vc in table.rows %}
       <tr>
         <td><code class="credential-id">{{ vc.credentialId }}</code></td>
-        <td>{{ vc.issueDate|ledger_time|local_time }}</td>
+        <td data-sort="{{ vc.issueDate|ledger_time|sort_value }}">{{ vc.issueDate|ledger_time|local_time }}</td>
         <td>
           {% if vc.state == 'revoked' %}
           <span class="badge badge-rejected">{{ icon('x-circle', 13) }} Revoked</span>
@@ -138,6 +145,33 @@
   <p class="subtitle">Found nothing: no {{ table.name }} has {{ field }} equal to "{{ value }}".</p>
   {% endif %}
   {% endfor %}
+  <script>
+    // Sorting and filtering work on the rows already on the page: nothing goes back to the server.
+    (function () {
+      var tables = document.querySelectorAll('table.sortable');
+      Array.prototype.forEach.call(tables, function (table) {
+        Array.prototype.forEach.call(table.querySelectorAll('th[data-sortable]'), function (th) {
+          th.addEventListener('click', function () {
+            var col = th.cellIndex;
+            var asc = th.getAttribute('aria-sort') !== 'ascending';
+            Array.prototype.forEach.call(table.querySelectorAll('th'), function (h) { h.removeAttribute('aria-sort'); });
+            th.setAttribute('aria-sort', asc ? 'ascending' : 'descending');
+            var body = table.tBodies[0];
+            var key = function (tr) { var td = tr.cells[col]; return td.getAttribute('data-sort') || td.textContent.trim(); };
+            var rows = Array.prototype.slice.call(body.rows);
+            rows.sort(function (a, b) { var x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * (asc ? 1 : -1); });
+            rows.forEach(function (tr) { body.appendChild(tr); });
+          });
+        });
+      });
+      document.getElementById('credential-filter').addEventListener('input', function (e) {
+        var text = e.target.value.trim();
+        Array.prototype.forEach.call(document.querySelectorAll('table.sortable tbody tr'), function (tr) {
+          tr.hidden = tr.querySelector('.credential-id').textContent.indexOf(text) === -1;
+        });
+      });
+    })();
+  </script>
   {% endif %}
 </div>
 
