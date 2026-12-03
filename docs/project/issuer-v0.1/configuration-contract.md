@@ -195,6 +195,18 @@ One pod per Certify instance, because two things live in the pod. The cache: wit
 
 A second Certify instance (another token issuer or data-provider plugin) is a second `certify` and `certify-nginx` pair with its own properties file; this chain runs one instance per installation.
 
+### Status-list job
+
+Certify publishes revokes and restores to Verifiers in a scheduled job, not when the status call is made ([VC revocation](../../concepts/vc-revocation.md)). Its settings are Certify properties. Neither `deploy/base/certify-default.properties` nor any Installation's `deploy/<name>/certify/certify-installation.properties` sets them, so Certify 0.14.0's defaults apply.
+
+| Property | Default | What it does |
+|---|---|---|
+| `mosip.certify.batch.status-list-update.cron-expression` | `0 0/1 * * * *` | When the job runs (Spring cron, seconds first): every minute at second 0. A revoke or restore reaches Verifiers 0 to 60 seconds after it is sent |
+| `mosip.certify.batch.status-list-update.lock-at-least-for` | `50s` | How long the job's ShedLock lock stays held from the start of a run, however short the run. A run scheduled while it is held is skipped |
+| `mosip.certify.batch.status-list-update.lock-at-most-for` | `50m` | How long the lock stays held at most, for a run that never finishes |
+
+A faster schedule needs both the cron expression and `lock-at-least-for` changed: with the default lock, a run scheduled less than 50 seconds after the previous one starts is skipped.
+
 ### Fixtures to replace
 
 Every committed value below is a local or CI fixture; a deployment replaces each one.
@@ -385,7 +397,7 @@ Everything the demo needs besides the Issuer, Verify and the Adapter: the stand-
 
 **Needs from the other deployments:**
 
-- **The Issuer's services**, by name on the shared Docker network: `certify-nginx` (the Portal's ledger-search, status-list and revoke calls; Mimoto's metadata fetch; `public-gateway`'s `/.well-known/` route), `certify` (`public-gateway`'s `/v1/certify/` route), `vdr` (`/contexts/`) and, from Verify, `verify-service` (`/v1/verify/`). `public-gateway` starts only after those exist.
+- **The Issuer's services**, by name on the shared Docker network: `certify-nginx` (the Portal's ledger-search, status-list, revoke and restore calls; Mimoto's metadata fetch; `public-gateway`'s `/.well-known/` route), `certify` (`public-gateway`'s `/v1/certify/` route), `vdr` (`/contexts/`) and, from Verify, `verify-service` (`/v1/verify/`). `public-gateway` starts only after those exist.
 - **The Authorization Server**: `authorization-server.env`, the same five settings the Issuer reads, so Demo holds the same values (the stand-in's by default).
 - **URLs**: `CERTIFY_PUBLIC_BASE_URL`, read by the issuer-list render, and `INJI_VERIFY_URL`, the Verify UI's public URL, for the Portal's links.
 - **The Gateway token**: not needed.
@@ -525,6 +537,9 @@ The Portal. Its image already contains `src/portal/`; the source mounts and uvic
 | env | `AUTH_SERVER_TOKEN_ENDPOINT` | | environment | The issuer-list render, and the smoke's token request (`vc-stack/issue_and_verify.py` runs in this image) |
 | env | `AUTH_SERVER_PUBLIC_URL` | | environment | The sign-out link, and the issuer-list render (phone metadata) |
 | env | `AUTH_SERVER_WALLET_CLIENT_ID` | | environment | The sign-out link, and the issuer-list render |
+| env_file | `deploy/<name>/portal.env` | | installation | The Portal's own settings, the two below; values in [Per-installation settings](#per-installation-settings). Neither has a default: the Portal refuses to start without it, naming it |
+| env | `PORTAL_TIME_ZONE` | | installation | The IANA time zone every Portal time shows in, labelled with the zone's abbreviation |
+| env | `PORTAL_SEARCHABLE_FIELDS` | | installation | The fields staff search issued credentials by, comma-separated, the first the page's default. They equal the names of the installation's `mosip.certify.indexed-mappings.*` properties, since Certify searches only those; `tests/test_installations.py` fails when they differ |
 | mount | `/demo/src/portal` | `src/portal` | shared | Development only |
 | mount | `/demo/scripts` | `scripts` | shared | Development only |
 | mount | `/demo/.demo-state` | `.demo-state` | shared | The request database; persistent |
@@ -565,6 +580,8 @@ The values in `installations/<name>/`, which every deployment above mounts; each
 | Wallet client; test-only client | `wallet-demo`; `smoke` | `wallet-demo`; `smoke` |
 | Mimoto issuer template (local only) | `mimoto-issuers-config.json.template` (issuer id `AITUniversity`) and `public-gateway-mobile.conf.template` | `mimoto-issuers-config.json.template` (issuer id `AITHackathon`) |
 | Test fixtures | `smoke.json` | `smoke.json` |
+| The Portal's time zone (`portal.env`, `PORTAL_TIME_ZONE`) | `Asia/Bangkok` | `Asia/Bangkok` |
+| The Portal's searchable fields (`portal.env`, `PORTAL_SEARCHABLE_FIELDS`) | `tokenSub,registrationNo,fullName,academicProgram,tokenClientId` | `tokenSub,teamId,tokenClientId` |
 
 ## URLs in credentials or fetched by verifiers
 
