@@ -93,8 +93,8 @@
     <input type="text" id="credential-filter" autocomplete="off" placeholder="part of a credential ID"></label></p>
   <style>
     table.sortable th[data-sortable] { cursor: pointer; user-select: none; }
-    table.sortable th[aria-sort="ascending"]::after { content: " B2"; }
-    table.sortable th[aria-sort="descending"]::after { content: " BC"; }
+    table.sortable th[aria-sort="ascending"]::after { content: " \25B2"; }
+    table.sortable th[aria-sort="descending"]::after { content: " \25BC"; }
   </style>
   {% for table in results %}
   <h3 class="configuration">{{ table.name }}</h3>
