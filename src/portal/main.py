@@ -14,6 +14,7 @@ from portal import auth, certify_client, db, fixtures, requests as req_workflow,
 
 # Read once, when the Portal starts: a missing or invalid zone stops it here, naming the setting.
 ZONE = times.installation_zone(os.environ.get(times.ZONE_SETTING))
+SEARCHABLE_FIELDS = certify_client.searchable_fields(os.environ.get(certify_client.FIELDS_SETTING))
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 TEMPLATES.env.filters["local_time"] = lambda value: times.display(value, ZONE)
@@ -88,7 +89,7 @@ def student_home(request: Request):
         degree_id = degree["degreeId"]
         transcripts = []
         try:
-            transcripts = certify_client.list_credentials(degree["registrationNo"])
+            transcripts = req_workflow.list_transcripts(degree["registrationNo"])
         except certify_client.CertifyUnavailableError as exc:
             certify_error = str(exc)
         transcript_request = req_workflow.get_request(student_id, degree_id)
@@ -182,7 +183,7 @@ def registrar_login_post(
 
 
 @app.get("/registrar", response_model=None)
-def registrar_home(request: Request):
+def registrar_home(request: Request, field: str = "", value: str = ""):
     registrar_id = auth.get_registrar_id(request)
     if not registrar_id:
         return _redirect("/registrar/login")
@@ -198,27 +199,22 @@ def registrar_home(request: Request):
         (s["id"], d["degreeId"]): d for s in students for d in fixtures.list_degrees(s)
     }
 
-    student_degree_rows = [
-        {
-            "student": s,
-            "degree": d,
-            "transcripts": [],
-            "active_vc": None,
-            "request": req_workflow.get_request(s["id"], d["degreeId"]),
-            "awaiting_claim": False,
-        }
-        for s in students
-        for d in fixtures.list_degrees(s)
-    ]
+    value = value.strip()
+    search_error = None
     certify_error = None
-    try:
-        for row in student_degree_rows:
-            vcs = certify_client.list_credentials(row["degree"]["registrationNo"])
-            row["transcripts"] = vcs
-            row["active_vc"] = next((v for v in vcs if not v["revoked"]), None)
-            row["awaiting_claim"] = req_workflow.is_awaiting_claim(row["request"], vcs)
-    except certify_client.CertifyUnavailableError as exc:
-        certify_error = str(exc)
+    results = None
+    if field and field not in SEARCHABLE_FIELDS:
+        search_error = f"{field!r} isn't a searchable field. Choose one from the list."
+    elif field and value:
+        try:
+            results = [
+                {"name": c["name"], "rows": certify_client.search(c["type"], field, value)}
+                for c in certify_client.credential_configurations()
+            ]
+            certify_client.read_states([row for table in results for row in table["rows"]])
+        except certify_client.CertifyUnavailableError as exc:
+            certify_error = str(exc)
+            results = None
 
     return TEMPLATES.TemplateResponse(
         request,
@@ -228,11 +224,16 @@ def registrar_home(request: Request):
             "degree_by_id": degree_by_id,
             "pending": pending,
             "decided": decided,
-            "student_degree_rows": student_degree_rows,
+            "searchable_fields": SEARCHABLE_FIELDS,
+            "field": field or SEARCHABLE_FIELDS[0],
+            "value": value,
+            "results": results,
+            "search_error": search_error,
             "certify_error": certify_error,
             "action_error": request.query_params.get("action_error"),
             "notice": request.query_params.get("notice"),
         },
+        status_code=400 if search_error else 200,
     )
 
 
@@ -255,26 +256,6 @@ def registrar_reject(request: Request, student_id: str, degree_id: str) -> Redir
         req_workflow.reject_request(student_id, degree_id)
     except req_workflow.RequestWorkflowError:
         pass
-    return _redirect("/registrar")
-
-
-@app.post("/registrar/students/{student_id}/{degree_id}/transcripts/revoke")
-def registrar_revoke_transcript(
-    request: Request, student_id: str, degree_id: str, credential_id: str = Form(...)
-) -> RedirectResponse:
-    if not auth.get_registrar_id(request):
-        return _redirect("/registrar/login")
-    student = fixtures.get_student(student_id)
-    degree = fixtures.get_degree(student, degree_id) if student is not None else None
-    if degree is not None:
-        try:
-            for row in certify_client.list_credentials(degree["registrationNo"]):
-                if row["credentialId"] == credential_id:
-                    certify_client.revoke_credential(row)
-                    notice = "Revoke submitted. Certify batches status-list updates, so it can take up to a minute to show as Revoked below. Refresh to check."
-                    return _redirect(f"/registrar?notice={quote(notice)}")
-        except certify_client.CertifyUnavailableError as exc:
-            return _redirect(f"/registrar?action_error={quote(str(exc))}")
     return _redirect("/registrar")
 
 

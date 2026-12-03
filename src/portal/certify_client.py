@@ -1,13 +1,13 @@
-"""Thin HTTP client for Certify's ledger-search / credential-status APIs.
+"""Thin HTTP client for Certify's API: its issuer metadata, ledger search and public status lists.
 
-Certify tracks every issued VC in its own ledger, indexed by claim values
-(not by our student_id) — see deploy/ait/certify_seed.sql. The AIT
-Transcript's identifier claim is `registrationNo`, so lookups translate
-student_id -> registrationNo via fixtures before calling Certify.
+It knows no credential type and no Installation's field: the configurations come from Certify's metadata, and the
+field a search uses comes from the Installation's settings.
 """
 
 from __future__ import annotations
 
+import base64
+import gzip
 import os
 from functools import lru_cache
 from typing import Any
@@ -16,92 +16,92 @@ import httpx
 
 CERTIFY_BASE_URL = os.environ.get("CERTIFY_BASE_URL", "http://certify-nginx/v1/certify")
 CERTIFY_DID_URL = os.environ.get("CERTIFY_DID_URL", "http://certify-nginx/.well-known/did.json")
-CREDENTIAL_TYPE = "AitTranscriptCredential,VerifiableCredential"
+
+# The fields staff can search by, comma-separated, set in deploy/<installation>/portal.env. No default. They must
+# equal the names of the Installation's mosip.certify.indexed-mappings.* properties: Certify searches only those.
+FIELDS_SETTING = "PORTAL_SEARCHABLE_FIELDS"
+
+ACTIVE, REVOKED, NOT_REVOCABLE = "active", "revoked", "not revocable"
 
 
 class CertifyUnavailableError(Exception):
     """Certify (or certify-nginx) could not be reached."""
 
 
+def searchable_fields(value: str | None) -> list[str]:
+    """The fields the setting names, in its order. Raises naming the setting when it names none."""
+    fields = [f.strip() for f in (value or "").split(",") if f.strip()]
+    if not fields:
+        raise RuntimeError(f"{FIELDS_SETTING} is not set: set it to the Installation's indexed fields, comma-separated")
+    return fields
+
+
+def _get(url: str, what: str) -> Any:
+    try:
+        resp = httpx.get(url, timeout=10.0)
+        resp.raise_for_status()
+        return resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise CertifyUnavailableError(f"{what} failed: {exc}") from exc
+
+
 @lru_cache
 def _issuer_did() -> str:
-    try:
-        resp = httpx.get(CERTIFY_DID_URL, timeout=5.0)
-        resp.raise_for_status()
-        return "did:key:" + resp.json()["verificationMethod"][0]["publicKeyMultibase"]
-    except httpx.HTTPError as exc:
-        raise CertifyUnavailableError(f"could not resolve issuer DID: {exc}") from exc
+    return "did:key:" + _get(CERTIFY_DID_URL, "resolving the issuer DID")["verificationMethod"][0]["publicKeyMultibase"]
 
 
-def list_credentials(registration_no: str) -> list[dict[str, Any]]:
-    """All VCs Certify has issued for this registration number, newest first."""
+def credential_configurations() -> list[dict[str, str]]:
+    """Each ldp_vc configuration Certify publishes: its published name, and the type string the ledger stores for it
+    (the credential_definition types, sorted and comma-joined). Other formats are skipped."""
+    metadata = _get(f"{CERTIFY_BASE_URL}/.well-known/openid-credential-issuer", "reading the issuer metadata")
+    configurations = []
+    for key, config in metadata.get("credential_configurations_supported", {}).items():
+        if config.get("format") != "ldp_vc":
+            continue
+        display = config.get("display") or [{}]
+        configurations.append(
+            {
+                "name": display[0].get("name") or key,
+                "type": ",".join(sorted(config["credential_definition"]["type"])),
+            }
+        )
+    return configurations
+
+
+def search(credential_type: str, field: str, value: str) -> list[dict[str, Any]]:
+    """Every credential of this type the issuer issued whose indexed field equals the value exactly."""
     try:
         resp = httpx.post(
             f"{CERTIFY_BASE_URL}/ledger-search",
             json={
                 "issuerId": _issuer_did(),
-                "credentialType": CREDENTIAL_TYPE,
-                "indexedAttributesEquals": {"registrationNo": registration_no},
+                "credentialType": credential_type,
+                "indexedAttributesEquals": {field: value},
             },
             timeout=10.0,
         )
         resp.raise_for_status()
-        rows = resp.json() if resp.content else []
-    except httpx.HTTPError as exc:
-        raise CertifyUnavailableError(f"ledger-search failed: {exc}") from exc
+        return resp.json() if resp.content else []  # Certify answers 204 when it finds nothing
+    except (httpx.HTTPError, ValueError) as exc:
+        raise CertifyUnavailableError(f"ledger search failed: {exc}") from exc
 
-    rows.sort(key=lambda r: r.get("issueDate", ""), reverse=True)
+
+def read_states(rows: list[dict[str, Any]]) -> None:
+    """Set each row's "state" as Verifiers see it, from the public status lists, fetching each list once."""
+    lists: dict[str, str] = {}
     for row in rows:
-        row["revocable"] = row.get("statusListCredentialUrl") is not None and row.get("statusListIndex") is not None
-        row["revoked"] = row["revocable"] and _bit_is_set(row)
-    return rows
-
-
-def _bit_is_set(row: dict[str, Any]) -> bool:
-    """Whether this row's assigned status-list bit is currently set (revoked)."""
-    status_list_id = row.get("statusListCredentialUrl")
-    index = row.get("statusListIndex")
-    if status_list_id is None or index is None:
-        return False
-    try:
-        resp = httpx.get(f"{CERTIFY_BASE_URL}/credentials/status-list/{status_list_id}", timeout=10.0)
-        resp.raise_for_status()
-    except httpx.HTTPError as exc:
-        raise CertifyUnavailableError(f"status-list fetch failed: {exc}") from exc
-    encoded_list = resp.json()["credentialSubject"]["encodedList"]
-    return _bitstring_bit(encoded_list, index)
+        list_id, index = row.get("statusListCredentialUrl"), row.get("statusListIndex")
+        if list_id is None or index is None:
+            row["state"] = NOT_REVOCABLE
+            continue
+        if list_id not in lists:
+            status_list = _get(f"{CERTIFY_BASE_URL}/credentials/status-list/{list_id}", "reading a status list")
+            lists[list_id] = status_list["credentialSubject"]["encodedList"]
+        row["state"] = REVOKED if _bitstring_bit(lists[list_id], index) else ACTIVE
 
 
 def _bitstring_bit(encoded_list: str, index: int) -> bool:
-    import base64
-    import gzip
-
     assert encoded_list[0] == "u", "expected multibase base64url ('u') encoding"
     b64 = encoded_list[1:]
-    raw = base64.urlsafe_b64decode(b64 + "=" * (-len(b64) % 4))
-    data = gzip.decompress(raw)
-    byte = data[index // 8]
-    return bool((byte >> (7 - index % 8)) & 1)
-
-
-def revoke_credential(row: dict[str, Any]) -> None:
-    """Revoke a VC. `row` must be an entry previously returned by list_credentials."""
-    try:
-        resp = httpx.post(
-            f"{CERTIFY_BASE_URL}/credentials/status",
-            json={
-                "credentialId": row["credentialId"],
-                "status": True,
-                "credentialStatus": {
-                    "id": row["statusListCredentialUrl"],
-                    "type": "BitstringStatusListEntry",
-                    "statusPurpose": row["statusPurpose"],
-                    "statusListIndex": row["statusListIndex"],
-                    "statusListCredential": row["statusListCredentialUrl"],
-                },
-            },
-            timeout=10.0,
-        )
-        resp.raise_for_status()
-    except httpx.HTTPError as exc:
-        raise CertifyUnavailableError(f"revoke failed: {exc}") from exc
+    data = gzip.decompress(base64.urlsafe_b64decode(b64 + "=" * (-len(b64) % 4)))
+    return bool((data[index // 8] >> (7 - index % 8)) & 1)

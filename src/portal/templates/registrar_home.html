@@ -69,79 +69,62 @@
 </div>
 
 <div class="card">
-  <h2 class="section-heading">{{ icon('shield-check', 15) }} Student transcripts</h2>
-  <p class="subtitle" style="margin-top:0;">A revoke can take up to a minute to show here. Certify batches status-list updates.</p>
-  {% for student_id, group in student_degree_rows|groupby('student.id') %}
-  {% set group = group|list %}
-  {% set s = group[0].student %}
-  <details class="card" style="margin-bottom:0.75rem;">
-    <summary>{{ icon('user', 16) }} {{ s.displayName }} <span class="subtitle">{{ s.id }}</span></summary>
-    {% for row in group %}
-    {% set degree = row.degree %}
-    {% set vcs = row.transcripts %}
-    {% set active_vc = row.active_vc %}
-    <details style="padding:0.75rem 0 0.75rem 1.25rem;border-left:2px solid var(--border);">
-      <summary><strong>{{ icon('cap', 15) }} {{ degree.level }}: {{ degree.academicProgram }}</strong></summary>
-      {% set req = row.request %}
-      {% set awaiting_claim = row.awaiting_claim %}
-      {% set pending_request = req and req.status == 'pending' %}
-      <div style="margin-top:0.75rem;">
-      {% if vcs %}
-      <table>
-        <thead>
-          <tr>
-            <th>Credential</th>
-            <th>Issued</th>
-            <th>Status</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for vc in vcs %}
-          <tr>
-            <td><code class="credential-id">{{ vc.credentialId.split('/')[-1] }}</code></td>
-            <td>{{ vc.issueDate|ledger_time|local_time }}</td>
-            <td>
-              {% if vc.revoked %}
-              <span class="badge badge-rejected">{{ icon('x-circle', 13) }} Revoked</span>
-              {% else %}
-              <span class="badge badge-approved">{{ icon('check-circle', 13) }} Active</span>
-              {% endif %}
-            </td>
-            <td class="actions">
-              {% if not vc.revoked and vc.revocable %}
-              <form method="post" action="/registrar/students/{{ s.id }}/{{ degree.degreeId }}/transcripts/revoke"
-                    onsubmit="if (!confirm('Revoke this transcript VC for {{ s.fullName }} ({{ degree.level }}: {{ degree.academicProgram }})? This cannot be undone, and can take up to a minute to show as Revoked here.')) return false;
-                              var btn = this.querySelector('button'); btn.disabled = true; btn.textContent = 'Revoking…';">
-                <input type="hidden" name="credential_id" value="{{ vc.credentialId }}">
-                <button type="submit" class="btn btn-small btn-danger">{{ icon('trash', 13) }} Revoke</button>
-              </form>
-              {% elif not vc.revoked %}
-              <span class="subtitle">not revocable (issued before revocation was enabled)</span>
-              {% endif %}
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-      {% else %}
-      {% if awaiting_claim %}
-      <p class="subtitle" style="margin:0.5rem 0;">No transcript VCs issued yet. Approved, but nothing appears here until the student actually claims it in Inji Web. Approving again won't call Certify or speed that up.</p>
-      {% else %}
-      <p class="subtitle" style="margin:0.5rem 0;">No transcript VCs issued yet.</p>
-      {% endif %}
-      {% endif %}
-      {% if awaiting_claim and vcs %}
-      <p class="subtitle" style="margin:0.5rem 0;">New transcript approved. It appears in the table above once the student claims it in Inji Web.</p>
-      {% endif %}
-      {% if pending_request %}
-      <p class="subtitle" style="margin:0.5rem 0 0;">A request is already pending. Approve or reject it above.</p>
-      {% endif %}
-      </div>
-    </details>
-    {% endfor %}
-  </details>
+  <h2 class="section-heading">{{ icon('shield-check', 15) }} Issued credentials</h2>
+  <form method="get" action="/registrar" class="search">
+    <label>Search by
+      <select name="field">
+        {% for f in searchable_fields %}
+        <option value="{{ f }}"{% if f == field %} selected{% endif %}>{{ f }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <input type="text" name="value" value="{{ value }}" required>
+    <button type="submit" class="btn btn-small">Search</button>
+  </form>
+  <p class="subtitle">The search matches the exact value: no partial or case-insensitive matches.</p>
+  {% if search_error %}
+  <p class="error">{{ search_error }}</p>
+  {% endif %}
+  {% if certify_error %}
+  <p class="error">Couldn't reach Certify, so nothing was searched. This doesn't mean the student has no credentials. Try again in a minute. ({{ certify_error }})</p>
+  {% endif %}
+  {% if results is not none %}
+  {% for table in results %}
+  <h3 class="configuration">{{ table.name }}</h3>
+  {% if table.rows %}
+  <table>
+    <thead>
+      <tr>
+        <th>Credential ID</th>
+        <th>Issued</th>
+        <th>State</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for vc in table.rows %}
+      <tr>
+        <td><code class="credential-id">{{ vc.credentialId }}</code></td>
+        <td>{{ vc.issueDate|ledger_time|local_time }}</td>
+        <td>
+          {% if vc.state == 'revoked' %}
+          <span class="badge badge-rejected">{{ icon('x-circle', 13) }} Revoked</span>
+          {% elif vc.state == 'active' %}
+          <span class="badge badge-approved">{{ icon('check-circle', 13) }} Active</span>
+          {% else %}
+          <span class="badge">Not revocable</span>
+          {% endif %}
+        </td>
+        <td class="actions"></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="subtitle">Found nothing: no {{ table.name }} has {{ field }} equal to "{{ value }}".</p>
+  {% endif %}
   {% endfor %}
+  {% endif %}
 </div>
 
 <details class="card">

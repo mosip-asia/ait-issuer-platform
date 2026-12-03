@@ -20,14 +20,15 @@ _db_file = tempfile.NamedTemporaryFile(delete=False, suffix=".db")
 _db_file.close()
 os.environ["AIT_DEMO_DB"] = _db_file.name
 os.environ["PORTAL_TIME_ZONE"] = "Asia/Tokyo"
+os.environ["PORTAL_SEARCHABLE_FIELDS"] = "tokenSub"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from portal import certify_client, db, times  # noqa: E402
+from portal import db, requests as req_workflow, times  # noqa: E402
 from portal.fixtures import list_students  # noqa: E402
 from portal.main import app  # noqa: E402
 
-certify_client.list_credentials = lambda registration_no: []
+req_workflow.list_transcripts = lambda registration_no: []
 
 STUDENT = list_students()[1]  # single-degree
 DEGREE = STUDENT["degrees"][0]["degreeId"]
@@ -58,16 +59,16 @@ def test_the_request_queue_shows_times_in_the_installations_zone() -> None:
 def test_a_ledger_issue_date_without_a_zone_is_read_as_utc_and_shown_in_the_installations_zone() -> None:
     db.reset_db()
     # The real ledger's issueDate has no zone (2026-12-02 credential-tracking probe); Certify stores it in UTC.
-    issued = [{"credentialId": "x", "issueDate": "2026-12-02T08:03:58.642", "revoked": False, "revocable": False}]
-    certify_client.list_credentials = lambda registration_no: issued
+    # The staff page's issue dates are tested through its search, against a fake Certify: portal/test_search.py.
+    issued = [{"credentialId": "x", "issueDate": "2026-12-02T08:03:58.642", "revoked": False}]
+    req_workflow.list_transcripts = lambda registration_no: issued
     try:
-        student, registrar = TestClient(app), TestClient(app)
+        student = TestClient(app)
         student.post("/student/login", data={"persona_id": STUDENT["id"]})
-        registrar.post("/registrar/login", data={"persona_id": "registrar-001"})
-        for page in (student.get("/student").text, registrar.get("/registrar").text):
-            assert "2026-12-02 17:03 JST" in page, page
+        page = student.get("/student").text
+        assert "2026-12-02 17:03 JST" in page, page
     finally:
-        certify_client.list_credentials = lambda registration_no: []
+        req_workflow.list_transcripts = lambda registration_no: []
 
 
 def _start_portal(zone: str | None) -> subprocess.CompletedProcess[str]:

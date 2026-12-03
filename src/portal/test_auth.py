@@ -14,6 +14,7 @@ _db_file = tempfile.NamedTemporaryFile(delete=False, suffix=".db")
 _db_file.close()
 os.environ["AIT_DEMO_DB"] = _db_file.name
 os.environ["PORTAL_TIME_ZONE"] = "Asia/Bangkok"
+os.environ["PORTAL_SEARCHABLE_FIELDS"] = "tokenSub"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -47,13 +48,12 @@ def test_student_login_shows_own_transcript_summary() -> None:
     assert STUDENT_A["degrees"][0]["academicProgram"] in home.text
 
 
-def test_registrar_login_lists_all_students() -> None:
+def test_registrar_login_shows_the_search_for_issued_credentials() -> None:
     c = TestClient(app)
     _login_registrar(c)
     home = c.get("/registrar")
     assert home.status_code == 200
-    for s in list_students():
-        assert s["fullName"] in home.text or s["id"] in home.text
+    assert "Issued credentials" in home.text
 
 
 def test_unknown_student_persona_rejected() -> None:
@@ -102,7 +102,7 @@ def test_two_students_separate_clients_see_own_data() -> None:
 
 def main() -> None:
     test_student_login_shows_own_transcript_summary()
-    test_registrar_login_lists_all_students()
+    test_registrar_login_shows_the_search_for_issued_credentials()
     test_unknown_student_persona_rejected()
     test_student_without_session_redirects_to_login()
     test_cross_portal_isolation()

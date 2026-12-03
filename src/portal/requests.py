@@ -29,8 +29,24 @@ KEYCLOAK_LOGOUT_URL = (
 )
 
 
+# The student side still finds a degree's transcripts by these two, until issuer-v0.1 ticket 17 replaces the request
+# queue. Nothing else in the Portal names a credential type or an Installation's field.
+TRANSCRIPT_TYPE = "AitTranscriptCredential,VerifiableCredential"
+TRANSCRIPT_FIELD = "registrationNo"
+
+
 class RequestWorkflowError(Exception):
     """Invalid or duplicate workflow transition."""
+
+
+def list_transcripts(registration_no: str) -> list[dict[str, Any]]:
+    """Every transcript Certify issued for this registration number, newest first, each marked revoked or not."""
+    rows = certify_client.search(TRANSCRIPT_TYPE, TRANSCRIPT_FIELD, registration_no)
+    certify_client.read_states(rows)
+    for row in rows:
+        row["revoked"] = row["state"] == certify_client.REVOKED
+    rows.sort(key=lambda r: r.get("issueDate", ""), reverse=True)
+    return rows
 
 
 def is_awaiting_claim(req: dict[str, Any] | None, transcripts: list[dict[str, Any]]) -> bool:
@@ -83,7 +99,7 @@ def create_request(student_id: str, degree_id: str) -> dict[str, Any]:
     student = fixtures.get_student(student_id)
     degree = fixtures.get_degree(student, degree_id) if student is not None else None
     if degree is not None:
-        transcripts = certify_client.list_credentials(degree["registrationNo"])
+        transcripts = list_transcripts(degree["registrationNo"])
         if any(not t["revoked"] for t in transcripts):
             raise RequestWorkflowError("student already holds an active transcript VC. Revoke it first")
         if is_awaiting_claim(existing, transcripts):

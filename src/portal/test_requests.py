@@ -14,10 +14,11 @@ _db_file = tempfile.NamedTemporaryFile(delete=False, suffix=".db")
 _db_file.close()
 os.environ["AIT_DEMO_DB"] = _db_file.name
 os.environ["PORTAL_TIME_ZONE"] = "Asia/Bangkok"
+os.environ["PORTAL_SEARCHABLE_FIELDS"] = "tokenSub"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from portal import certify_client, db  # noqa: E402
+from portal import db  # noqa: E402
 from portal.fixtures import list_students  # noqa: E402
 from portal.main import app  # noqa: E402
 from portal import requests as req_workflow  # noqa: E402
@@ -25,7 +26,7 @@ from portal import requests as req_workflow  # noqa: E402
 # Tests run with no Certify stack available — default to "never issued" so the
 # reissue gate in create_request() doesn't make a real HTTP call. Individual
 # tests override this to exercise the gate itself.
-certify_client.list_credentials = lambda registration_no: []
+req_workflow.list_transcripts = lambda registration_no: []
 
 db.reset_db()
 client = TestClient(app)
@@ -183,8 +184,8 @@ def test_reissue_blocked_while_active_vc_exists() -> None:
     req_workflow.create_request(sid, DEGREE_A1)
     req_workflow.approve_request(sid, DEGREE_A1)
 
-    original = certify_client.list_credentials
-    certify_client.list_credentials = lambda registration_no: [{"credentialId": "x", "revoked": False}]
+    original = req_workflow.list_transcripts
+    req_workflow.list_transcripts = lambda registration_no: [{"credentialId": "x", "revoked": False}]
     try:
         raised = False
         try:
@@ -193,7 +194,7 @@ def test_reissue_blocked_while_active_vc_exists() -> None:
             raised = True
         assert raised
     finally:
-        certify_client.list_credentials = original
+        req_workflow.list_transcripts = original
 
 
 def test_reissue_allowed_once_revoked() -> None:
@@ -202,14 +203,14 @@ def test_reissue_allowed_once_revoked() -> None:
     req_workflow.create_request(sid, DEGREE_A1)
     req_workflow.approve_request(sid, DEGREE_A1)
 
-    original = certify_client.list_credentials
+    original = req_workflow.list_transcripts
     # Was issued once, that VC is now revoked -> a fresh request is allowed.
-    certify_client.list_credentials = lambda registration_no: [{"credentialId": "x", "revoked": True}]
+    req_workflow.list_transcripts = lambda registration_no: [{"credentialId": "x", "revoked": True}]
     try:
         row = req_workflow.create_request(sid, DEGREE_A1)
         assert row["status"] == "pending"
     finally:
-        certify_client.list_credentials = original
+        req_workflow.list_transcripts = original
 
 
 def test_reissue_blocked_while_approval_awaiting_claim() -> None:
@@ -244,8 +245,8 @@ def test_revoked_student_can_request_new_one() -> None:
     req_workflow.create_request(sid, DEGREE_A1)
     req_workflow.approve_request(sid, DEGREE_A1)
 
-    original = certify_client.list_credentials
-    certify_client.list_credentials = lambda registration_no: [
+    original = req_workflow.list_transcripts
+    req_workflow.list_transcripts = lambda registration_no: [
         {"credentialId": "x", "issueDate": "2999-01-01", "revoked": True, "revocable": True}
     ]
     try:
@@ -257,7 +258,7 @@ def test_revoked_student_can_request_new_one() -> None:
         # Keycloak credentials should be dangled here.
         assert "Keycloak username" not in html
     finally:
-        certify_client.list_credentials = original
+        req_workflow.list_transcripts = original
 
 
 def test_active_vc_still_shows_wallet_access() -> None:
@@ -270,8 +271,8 @@ def test_active_vc_still_shows_wallet_access() -> None:
     req_workflow.create_request(sid, DEGREE_A1)
     req_workflow.approve_request(sid, DEGREE_A1)
 
-    original = certify_client.list_credentials
-    certify_client.list_credentials = lambda registration_no: [
+    original = req_workflow.list_transcripts
+    req_workflow.list_transcripts = lambda registration_no: [
         {"credentialId": "x", "issueDate": "2026-01-01", "revoked": False}
     ]
     try:
@@ -282,7 +283,7 @@ def test_active_vc_still_shows_wallet_access() -> None:
         assert "Keycloak username" in html
         assert "Already claimed" in html
     finally:
-        certify_client.list_credentials = original
+        req_workflow.list_transcripts = original
 
 
 def test_student_sees_full_request_history() -> None:
@@ -341,32 +342,6 @@ def test_staff_page_has_no_reissue_and_reissue_route_is_gone() -> None:
     assert req_workflow.list_request_history(sid, DEGREE_A1) == []
 
 
-def test_revoke_shows_notice_and_no_revoking_state() -> None:
-    """After a revoke the staff page shows the notice and nothing else: no
-    'Revoking...' state kept on the Portal's side."""
-    original_list, original_revoke = certify_client.list_credentials, certify_client.revoke_credential
-    revoked: list[str] = []
-    cred = {"credentialId": "x", "issueDate": "2026-01-01T00:00:00", "revoked": False, "revocable": True}
-    try:
-        db.reset_db()
-        c_reg = TestClient(app)
-        sid = STUDENT_A["id"]
-        c_reg.post("/registrar/login", data={"persona_id": "registrar-001"}, follow_redirects=True)
-        certify_client.list_credentials = lambda registration_no: [dict(cred)]
-        certify_client.revoke_credential = lambda row: revoked.append(row["credentialId"])
-        r = c_reg.post(
-            f"/registrar/students/{sid}/{DEGREE_A1}/transcripts/revoke",
-            data={"credential_id": "x"},
-            follow_redirects=True,
-        )
-        assert revoked == ["x"]
-        assert "Revoke submitted" in r.text
-        assert "waiting on Certify" not in r.text
-        assert "waiting on Certify" not in c_reg.get("/registrar").text
-    finally:
-        certify_client.list_credentials, certify_client.revoke_credential = original_list, original_revoke
-
-
 def test_student_awaiting_claim_after_revoke_has_no_request_button_and_sees_refusal() -> None:
     """Reported bug: re-issued (approved, unclaimed) after all VCs were revoked,
     the student page still offered 'request a new one' and the click did nothing."""
@@ -375,8 +350,8 @@ def test_student_awaiting_claim_after_revoke_has_no_request_button_and_sees_refu
     sid = STUDENT_A["id"]
     req_workflow.create_request(sid, DEGREE_A1)
     req_workflow.approve_request(sid, DEGREE_A1)
-    original = certify_client.list_credentials
-    certify_client.list_credentials = lambda registration_no: [
+    original = req_workflow.list_transcripts
+    req_workflow.list_transcripts = lambda registration_no: [
         {"credentialId": "x", "issueDate": "2000-01-01T00:00:00", "revoked": True, "revocable": True}
     ]
     try:
@@ -387,7 +362,7 @@ def test_student_awaiting_claim_after_revoke_has_no_request_button_and_sees_refu
         r = c.post("/student/request", data={"degree_id": DEGREE_A1}, follow_redirects=True)
         assert "still awaiting the student" in r.text
     finally:
-        certify_client.list_credentials = original
+        req_workflow.list_transcripts = original
 
 
 def main() -> None:
@@ -408,7 +383,6 @@ def main() -> None:
     test_student_sees_full_request_history()
     test_multi_degree_student_gets_jump_nav_and_login_warning()
     test_staff_page_has_no_reissue_and_reissue_route_is_gone()
-    test_revoke_shows_notice_and_no_revoking_state()
     test_student_awaiting_claim_after_revoke_has_no_request_button_and_sees_refusal()
     print("portal/test_requests.py: all tests passed")
 
