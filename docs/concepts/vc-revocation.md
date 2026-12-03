@@ -1,6 +1,6 @@
 ---
 title: VC Revocation
-description: How registrar revoke/reissue/history works, the VCDM 1.1 → 2.0 migration it required, and the gotchas hit building it.
+description: What a revoke acts on, how it reaches Verifiers (Certify's minute job, 0 to 60 seconds), and where the record of issues, revokes and restores lives.
 type: concept
 tags:
   - wiki
@@ -8,73 +8,47 @@ tags:
   - credential
   - revocation
   - certify
-  - vcdm2
 ---
 # VC Revocation
 
-Registrar can revoke an issued transcript, issue a replacement, and see a student's full VC history. This was the demo app's **first server-to-server integration with Certify**; every earlier phase only ever handed the *browser* deep links to Inji Web/Verify (see [Local stack](../architecture/vc-stack.md)).
+Revocation acts on one [issued credential](../../CONTEXT.md): one credential Certify signed. Every Wallet download is a new one, with its own credential ID and its own place on a status list. The [hard copy](../../CONTEXT.md) a Wallet prints carries that same credential in its QR code, so revoking the credential revokes the Wallet's copy and every hard copy printed from it. The student's other issued credentials stay valid. Facts below were checked in Inji Certify v0.14.0's source and on the local stack on 2026-12-02 and 2026-12-03.
 
-## Design: no duplicate state
+## Revoke and restore from the Admin Portal
 
-Certify already tracks every issued VC in its own ledger (`certify.ledger`, `certify.status_list_credential`, `certify.credential_status_transaction` — see `vc-stack/certify_init.sql`). The demo app does **not** keep its own copy of "which VCs exist" — [portal/certify_client.py](../../portal/certify_client.py) queries Certify's `/ledger-search` live on every registrar page load. The app's own SQLite `requests` table stays scoped to what it already owned before this phase: the pre-issuance approval cycle (now append-only history, so a student can go through request → approve → claim more than once — [portal/requests.py](../../portal/requests.py)).
+Staff search Certify's ledger by one of the Installation's searchable fields (`PORTAL_SEARCHABLE_FIELDS`, [configuration contract](../project/issuer-v0.1/configuration-contract.md#demo-app)). The Portal shows one table per credential configuration Certify publishes, with each row's state read from the public status list as Verifiers see it: active, revoked, or not revocable (the credential has no status entry). Staff revoke a row, or restore a revoked one, each behind a confirmation. The Portal sends Certify's status call, `POST /v1/certify/credentials/status` with the row's credential ID and status `true` (revoke) or `false` (restore), and then says the change reaches Verifiers at the next minute mark, 0 to 60 seconds later. The Portal keeps no state of its own about the change, and it reads Certify only through its API.
 
-Ledger rows are indexed by **claim values**, not the app's own `student_id`. The AIT Transcript's indexed identifier is `registrationNo` (`st120001`-style) — `registrationNo` is per degree, so the Portal passes the degree's (`degree["registrationNo"]`) to every `certify_client` call.
+Reissuing isn't the Portal's job: a student gets a new issued credential by downloading again.
 
-```mermaid
-sequenceDiagram
-  participant Registrar
-  participant DemoApp as Demo app
-  participant Certify
-  Registrar->>DemoApp: GET /registrar
-  DemoApp->>Certify: POST /ledger-search {registrationNo}
-  Certify-->>DemoApp: [{credentialId, statusListIndex, statusListCredentialUrl, statusPurpose}, ...]
-  DemoApp->>Certify: GET /credentials/status-list/{id} (per row, to read the live bit)
-  DemoApp-->>Registrar: Active / Revoked per VC
-  Registrar->>DemoApp: POST .../transcripts/revoke
-  DemoApp->>Certify: POST /credentials/status {credentialId, status: true, credentialStatus: {...}}
-  Note over Certify: StatusListUpdateBatchJob (~60s) bakes the bit into the signed BitstringStatusListCredential
-```
+## When Verifiers see it
 
-## Reissue gating
+A revoke or restore is recorded at once: Certify's status call inserts one row into `credential_status_transaction` and answers. Verifiers read the signed status list, and Certify rewrites that list only in a scheduled job, `StatusListUpdateBatchJob`. The job runs on the Spring cron `mosip.certify.batch.status-list-update.cron-expression`, default `0 0/1 * * * *`: every minute at second 0. A change therefore reaches Verifiers when the job next runs, 0 to 60 seconds after it was sent, depending on where in the minute it landed. It is not a fixed delay. On the local stack one revoke reached the Verifier after 10 seconds and the next after 40.
 
-Registrar can only start a new request cycle for a student if `create_request` ([portal/requests.py](../../portal/requests.py)) finds no non-revoked VC in `certify_client.list_credentials(registration_no)` — no non-revoked VC on the ledger. This is a **registrar-initiated** one-step action (`create_request` + `approve_request` together, `POST /registrar/students/{student_id}/{degree_id}/reissue`), not the student re-requesting — the requirement was phrased as something the registrar drives directly.
+A faster schedule alone doesn't speed it up. The job runs under a ShedLock lock that Certify holds for at least `mosip.certify.batch.status-list-update.lock-at-least-for`, default `50s`, from the start of each run, however short the run. A run scheduled while the lock is held is skipped. Shortening the delay needs both settings changed. No Installation sets either today; the [configuration contract](../project/issuer-v0.1/configuration-contract.md#status-list-job) lists them.
 
-## The VCDM 1.1 → 2.0 migration (the real fix)
+## The record
 
-`credential_status_purpose = ARRAY['revocation']` was already set on the AIT Transcript credential config, and `mosip.certify.issuer.ledger-enabled=true` was already on — but no VC ever actually carried a `credentialStatus` claim, and `certify.status_list_credential`/`credential_status_transaction` were both empty. Confirmed by reading `inji-certify`'s actual source (`CertifyIssuanceServiceImpl.java`, `VCDM2Constants.java`), not just its config: Certify only calls `statusListCredentialService.addCredentialStatus(...)` when the credential request's `@context` contains `VCDM2Constants.URL = "https://www.w3.org/ns/credentials/v2"`. The AIT Transcript was VCDM 1.1 end-to-end (`https://www.w3.org/2018/credentials/v1`).
+The record of what was issued, revoked and restored is Certify's own two tables, in its database's `certify` schema. Nothing else keeps one: the Portal has no log, and Certify's log never names a credential ID.
 
-Three changes, all in the `credential_config` row in `installations/ait/certify_seed.sql`:
-
-| Change | Where | Detail |
+| Table | One row per | Holds |
 |---|---|---|
-| `@context` | `credential_config.context` **and** the vc_template's own `@context` | `.../2018/credentials/v1` → `https://www.w3.org/ns/credentials/v2`. Both must match — Certify's `isValidLdpVCRequest` requires the wallet's requested context list and the stored config's to agree by size + content (`new HashSet<>(stored).containsAll(request)`, with an early-out on size mismatch). |
-| Property names | vc_template | `issuanceDate`/`expirationDate` → `validFrom`/`validUntil` (VCDM2 renamed these; `credentialSubject` is untouched). |
-| `credentialStatus` block | vc_template, sibling to `credentialSubject` | Hand-built with **dot-notation**, not a bare substitution: |
+| `ledger` | issue | The credential ID, the issuer, the type string (for the transcript `AitTranscriptCredential,VerifiableCredential`), the issue time (`issuance_date`, UTC stored without a zone), the indexed values (`indexed_attributes`) and the status-list entry |
+| `credential_status_transaction` | revoke or restore | The credential ID, `status_value` (`true` revoke, `false` restore), the status list and index, when it was sent (`cr_dtimes`), and whether the job has published it (`is_processed`, `processed_dtimes`) |
 
-```json
-"credentialStatus": {
-  "id": "${credentialStatus.id}",
-  "type": "${credentialStatus.type}",
-  "statusPurpose": "${credentialStatus.statusPurpose}",
-  "statusListIndex": "${credentialStatus.statusListIndex}",
-  "statusListCredential": "${credentialStatus.statusListCredential}"
-}
-```
+A credential is recorded in the ledger when Certify signs it, before any Wallet prints it, so a failed print still leaves a row. Certify's log at issue names the type, the status list and index, and each indexed value in plain text; the status call logs nothing; the job logs only status-list IDs and counts. To answer "what happened to this credential", read both tables by its credential ID.
 
-A bare `"credentialStatus": ${credentialStatus}` (matching the unquoted-embed pattern already used for `"courses": ${courses}`) does **not** work — Velocity's `${var}` calls `.toString()` when the reference isn't dereferenced further, and for a `Map` that produces Java syntax (`{type=BitstringStatusListEntry, statusListIndex=5, ...}`), not JSON. It silently corrupts the rendered credential (`org.json.JSONException: Expected a ',' or '}' at ...`, pointing at the `credentialStatus` line) rather than failing to resolve — easy to misread as "the field doesn't exist" when it's actually "the field exists but you embedded the whole object instead of its fields."
+## What revocation doesn't do
 
-## Gotchas already hit — do not re-discover
+Revocation acts on credentials already issued. Stopping future issues is the SIS Adapter's: it stops serving the student's record. The Issuer platform keeps no blocked list. A student whose record was corrected in SIS downloads again and gets a new issued credential.
 
-- **Unrelated schema-drift bug, found only because revocation was finally exercised**: `certify.status_list_credential` had a column named `capacity`; the running `injistack/inji-certify-with-plugins:0.14.0` image's entity expects `capacity_in_kb`. Pure DDL vendoring drift — the table existed and looked complete, but nothing had ever actually written to it before this phase. Fixed by renaming the column in `certify_init.sql`. If you see `ERROR: column slc1_0.capacity_in_kb does not exist`, this is why — and check the *other* status/ledger tables' column names against the entity classes too if it recurs (`StatusListAvailableIndices`, `CredentialStatusTransaction`, `Ledger` all matched exactly when checked here, only `StatusListCredential` had drifted).
-- **`demo-app` wasn't on the Inji network at all.** It was deliberately left off `vc_stack_network` (see [Local stack](../architecture/vc-stack.md)) back when the app only ever handed the browser deep links. Revocation is the first feature needing a real server-to-server call, so `vc-stack/demo/compose.yaml`'s `demo-app` service now has `networks: [network]` too. Forgetting this produces `could not resolve issuer DID: [Errno -2] Name or service not known` — a DNS failure, not an auth or config failure.
-- **Mimoto caches issuer/credential-config metadata in memory.** After a change in `credential_config` through template-sync, nothing has to be restarted, but until Mimoto's cache expires the wallet can keep getting `No matching ldp_vc credential configuration found for scope: ait_transcript_vc_ldp` even though Certify itself already has the fix — Mimoto is still handing out the discovery document it cached before the change.
-- **`/ledger-search` returns HTTP 204 with an empty body for a student with zero issued VCs** — not `200 []`. `resp.json()` on an empty body raises `json.decoder.JSONDecodeError: Expecting value`. `certify_client.list_credentials` checks `resp.content` before calling `.json()`.
-- **Status-list updates are asynchronous, on a fixed ~60s schedule** (`StatusListUpdateBatchJob`, logs "Starting status list update batch job" every minute). A revoke call returns 200 immediately (it just inserts a `credential_status_transaction` row), but the actual signed `BitstringStatusListCredential` — the thing any verifier reads — doesn't flip until the next batch run. The registrar UI says so; don't expect an instant status change.
-- **VCs issued before this fix can never be revoked** — they have no `credentialStatus` claim at all, so there's no status-list bit to flip. The registrar UI detects this (`statusListCredentialUrl`/`statusListIndex` both absent) and labels them "not revocable (issued before revocation was enabled)" instead of offering a Revoke button that would 500. If every one of a student's VCs happens to be pre-fix, their "Issue new transcript" stays permanently disabled — that's correct given the ledger's actual history, not a bug, but worth knowing if test data from before this phase is still lying around.
-- **Don't trust the ledger response fields alone as proof revocation works.** `statusListCredentialUrl`/`statusListIndex`/`statusPurpose` being present just means Certify *thinks* it attached status. The only real proof is decoding the actual signed status list: `GET /credentials/status-list/{id}`, take `credentialSubject.encodedList` (multibase `u` prefix = base64url, then gzip-compressed), and check the bit at `statusListIndex` (MSB-first within each byte, per the [Bitstring Status List spec](https://www.w3.org/TR/vc-bitstring-status-list/)). `certify_client._bitstring_bit()` does exactly this — it's how the fix above was actually confirmed, not just assumed from a 200 response.
+## Gotchas
+
+- **Only a Data Model 2.0 request gets a status entry.** Certify adds `credentialStatus` only when the credential configuration has a status purpose and the request's `@context` contains `https://www.w3.org/ns/credentials/v2`. A credential issued without it can't be revoked, and the Portal marks it not revocable.
+- **The template builds `credentialStatus` field by field** (`"id": "${credentialStatus.id}"`, and so on, in `deploy/<name>/certify/credentials/*.json`). A bare `${credentialStatus}` renders a Java map (`{type=BitstringStatusListEntry, ...}`), not JSON, and Certify fails with `org.json.JSONException`.
+- **Ledger search answers 204 with an empty body** when nothing matches, not `200 []`. `src/portal/certify_client.py` checks for content before parsing.
+- **A status entry in the ledger isn't proof of revocation.** The proof is the bit in the signed status list: fetch `GET /v1/certify/credentials/status-list/<id>`, decode `credentialSubject.encodedList` (multibase `u`, base64url, then gzip) and read the bit at the index, most significant bit first in each byte ([Bitstring Status List](https://www.w3.org/TR/vc-bitstring-status-list/)). `src/portal/certify_client.py` reads states this way.
 
 ## Related
 
-- [Local stack](../architecture/vc-stack.md) — network topology `demo-app` joined
-- [Transcript credential design](./transcript-credential.md) — the vc_template these changes live in
-- [VC download troubleshooting](../reference/vc-download-troubleshooting.md) — same "read the actual source/bytecode, don't guess from config" method used to find the VCDM2 requirement
+- [Print from the Wallet](../guides/print-from-the-wallet.md): the hard copy and its QR on the local stack
+- [Transcript credential design](./transcript-credential.md): the template the status entry lives in
+- [Configuration contract](../project/issuer-v0.1/configuration-contract.md): the job's settings and the Portal's
