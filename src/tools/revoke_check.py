@@ -38,7 +38,7 @@ VERIFIER = "http://verifier.localhost/v1/verify/v2/vc-verification"
 REGISTRAR = "registrar-001"  # the Portal's registrar persona (src/portal/fixtures.py)
 SEARCH_FIELD = "tokenSub"
 LIMIT = 70  # seconds from the Portal's answer to the Verifier's: the spec's bound for Certify's minute job
-POLL = 2  # seconds between the Verifier's answers while waiting
+POLL = 5  # seconds between the Verifier's answers while waiting; each one fetches w3id.org's contexts
 TIMEOUT = 60
 
 _B45 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:"
@@ -164,10 +164,14 @@ def verify(credential: dict) -> str:
 
 
 def wait_for(credential: dict, want: str, step: str) -> int:
-    """Seconds until the Verifier reports `want`, at most LIMIT."""
+    """Seconds until the Verifier reports `want`, at most LIMIT. A failed answer meanwhile is asked again: the Verifier
+    fetches JSON-LD contexts from w3id.org at every call, and a slow fetch fails one answer, not the wait."""
     start = time.monotonic()
     while True:
-        got = verify(credential)
+        try:
+            got = verify(credential)
+        except StepFailed as e:
+            got = f"no answer ({e.detail})"
         waited = round(time.monotonic() - start)
         if got == want:
             return waited
@@ -225,9 +229,7 @@ def run(installation: Path, out: Path, student: str | None) -> None:
     credential = credential_from_qr(qr_text(pdf))
     cid = credential.get("id", "")
     print(f"PASS QR: the hard copy's QR carries credential {cid}")
-    state = verify(credential)
-    if state != "valid":
-        raise StepFailed("verify", f"the Verifier reports the new credential {state}")
+    wait_for(credential, "valid", "verify")
     print("PASS verify: the Verifier reports it valid")
 
     portal = Portal()

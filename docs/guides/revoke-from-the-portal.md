@@ -88,7 +88,7 @@ What it does, and so proves:
 - signs `st120001` in at the local Keycloak and prints the transcript through Mimoto, the way Inji Web does (the print check's own sign-in and download), and keeps the PDF in the folder named on the `Hard copy:` line;
 - reads the credential from the PDF's QR code, as a Verifier scanning the paper does, and the Verifier (`http://verifier.localhost/v1/verify`, status checks on) reports it valid;
 - signs in to the Portal as the registrar persona and searches `tokenSub=st120001`: the QR's credential ID is a row of the page, with a Revoke form. This proves the Portal's search of the real ledger;
-- sends that row's Revoke form, as the browser does once the confirm is accepted, and asks the Verifier every 2 seconds until it reports the hard copy's credential revoked, at most 70 seconds;
+- sends that row's Revoke form, as the browser does once the confirm is accepted, and asks the Verifier every 5 seconds until it reports the hard copy's credential revoked, at most 70 seconds. The Verifier fetches JSON-LD contexts from `w3id.org` at every answer, so an answer that fails meanwhile is asked again, not counted as a failure;
 - sends the row's Restore form the same way, until the Verifier reports it valid again, at most 70 seconds.
 
 The wait is Certify's: it publishes revokes and restores from a job that runs every minute at second 0, so one takes 0 to 60 seconds to reach Verifiers, plus the job's own run. The 70 seconds is that minute with room for the run. The credential the check issued stays in Certify's ledger, valid.
@@ -139,7 +139,8 @@ Locally: section 3's "Search by" list, and the check's `PASS search` line by `to
 | `FAIL setup: GET http://issuer.localhost/... failed` | Certify is down or still starting: wait until `http://issuer.localhost/.well-known/openid-credential-issuer` answers. |
 | `FAIL print: ...` | Mimoto or the print failed: run `./scripts/mimoto-up.sh`, then `./scripts/print-check.sh`, whose failure table in [Print from the Wallet](./print-from-the-wallet.md#when-something-fails) names the cause. |
 | `FAIL QR: the hard copy has 0 QR codes, not 1` | The template on the VDR doesn't place `$qrCodeImage`. The committed version folder does: `git checkout -- deploy/ait/vdr/templates/ait-transcript`. |
-| `FAIL verify: the Verifier didn't answer` | The Verifier isn't running: `docker compose ps verify verify-ui`. |
+| `FAIL verify: the Verifier still reports no answer (the Verifier didn't answer ...)` | The Verifier isn't running: `docker compose ps verify verify-ui`. |
+| `FAIL verify: the Verifier still reports no answer (the Verifier answered 200: ... LOADING_REMOTE_CONTEXT_FAILED ...)`, or `500` | The Verifier couldn't fetch a JSON-LD context from `w3id.org` for 70 seconds: check the network, then run the check again. |
 | `FAIL search: signing in as registrar-001 at http://portal.localhost answered 404 ... Is the Portal up?` | The Portal isn't running: section 2. |
 | `FAIL search: tokenSub=st120001 doesn't show ... (HTTP 200: Couldn't reach Certify ...)` | The Portal can't reach `certify-nginx`: it isn't on Certify's network, or Certify is down. |
 | `FAIL revoke: the Verifier still reports valid after 70s` (or `restore`, `revoked`) | Certify's status-list job didn't publish within the minute: check `docker compose logs certify` for the job (it logs status list IDs and counts only), and that `mosip.certify.batch.status-list-update.*` is unset. |
