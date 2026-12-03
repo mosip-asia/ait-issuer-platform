@@ -59,6 +59,7 @@ jobs:
             tests/test_issue_and_verify.py \
             src/portal/test_auth.py \
             src/portal/test_requests.py \
+            src/portal/test_time_zone.py \
             tests/test_courses.py \
             tests/test_print_check.py \
             tests/test_adapter.py \
