@@ -63,6 +63,7 @@ jobs:
             src/portal/test_search.py \
             tests/test_courses.py \
             tests/test_print_check.py \
+            tests/test_revoke_check.py \
             tests/test_adapter.py \
             src/gateway/tests/test_credential_types.py \
             src/gateway/tests/test_evaluations.py
