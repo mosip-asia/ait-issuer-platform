@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -15,6 +15,8 @@ from portal import auth, certify_client, db, fixtures, requests as req_workflow,
 # Read once, when the Portal starts: a missing or invalid zone stops it here, naming the setting.
 ZONE = times.installation_zone(os.environ.get(times.ZONE_SETTING))
 SEARCHABLE_FIELDS = certify_client.searchable_fields(os.environ.get(certify_client.FIELDS_SETTING))
+
+STATUS_NOTICE = "The change reaches Verifiers at the next minute mark, 0 to 60 seconds from now."
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 TEMPLATES.env.filters["local_time"] = lambda value: times.display(value, ZONE)
@@ -235,6 +237,32 @@ def registrar_home(request: Request, field: str = "", value: str = ""):
         },
         status_code=400 if search_error else 200,
     )
+
+
+@app.post("/registrar/credentials/status")
+def registrar_set_status(
+    request: Request,
+    credential_id: str = Form(...),
+    action: str = Form(...),
+    status_list: str = Form(...),
+    status_index: int = Form(...),
+    status_purpose: str = Form(...),
+    field: str = Form(...),
+    value: str = Form(...),
+) -> RedirectResponse:
+    """Revoke or restore one credential, then return to the search the registrar was on."""
+    if not auth.get_registrar_id(request):
+        return _redirect("/registrar/login")
+    revoked = action == "revoke"
+    verb = "revoke" if revoked else "restore"
+    try:
+        certify_client.set_status(credential_id, status_list, status_index, status_purpose, revoked)
+        outcome = {"notice": STATUS_NOTICE}
+    except certify_client.CertifyRefusedError as exc:
+        outcome = {"action_error": f"Certify refused to {verb} it: {exc}. The change didn't happen."}
+    except certify_client.CertifyUnavailableError as exc:
+        outcome = {"action_error": f"Couldn't reach Certify to {verb} it: {exc}. The change didn't happen."}
+    return _redirect("/registrar?" + urlencode({"field": field, "value": value, **outcome}))
 
 
 @app.post("/registrar/requests/{student_id}/{degree_id}/approve")

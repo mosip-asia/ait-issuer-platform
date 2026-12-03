@@ -28,6 +28,10 @@ class CertifyUnavailableError(Exception):
     """Certify (or certify-nginx) could not be reached."""
 
 
+class CertifyRefusedError(Exception):
+    """Certify answered the status call with an error. The message is Certify's answer."""
+
+
 def searchable_fields(value: str | None) -> list[str]:
     """The fields the setting names, in its order. Raises naming the setting when it names none."""
     fields = [f.strip() for f in (value or "").split(",") if f.strip()]
@@ -105,3 +109,29 @@ def _bitstring_bit(encoded_list: str, index: int) -> bool:
     b64 = encoded_list[1:]
     data = gzip.decompress(base64.urlsafe_b64decode(b64 + "=" * (-len(b64) % 4)))
     return bool((data[index // 8] >> (7 - index % 8)) & 1)
+
+
+def set_status(credential_id: str, status_list: str, index: int, purpose: str, revoked: bool) -> None:
+    """Revoke (revoked=True) or restore (False) one credential: Certify's one status call. It takes effect for
+    Verifiers when Certify next writes its status lists, at the next minute mark."""
+    list_url = f"{CERTIFY_BASE_URL}/credentials/status-list/{status_list}"
+    try:
+        resp = httpx.post(
+            f"{CERTIFY_BASE_URL}/credentials/status",
+            json={
+                "credentialId": credential_id,
+                "status": revoked,
+                "credentialStatus": {
+                    "id": f"{list_url}#{index}",
+                    "type": "BitstringStatusListEntry",
+                    "statusPurpose": purpose,
+                    "statusListIndex": index,
+                    "statusListCredential": list_url,
+                },
+            },
+            timeout=10.0,
+        )
+    except httpx.HTTPError as exc:
+        raise CertifyUnavailableError(f"status call failed: {exc}") from exc
+    if resp.is_error:
+        raise CertifyRefusedError(f"HTTP {resp.status_code}: {resp.text[:300]}")

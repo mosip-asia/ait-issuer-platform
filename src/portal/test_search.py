@@ -10,6 +10,7 @@ import base64
 import gzip
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -106,6 +107,8 @@ def _encoded_list(revoked: set[int], size_bytes: int = 2048) -> str:
 class FakeCertify(BaseHTTPRequestHandler):
     searches: list[dict] = []
     status_list_fetches: list[str] = []
+    status_calls: list[dict] = []
+    status_answer: tuple[int, object] = (200, {"credentialId": "x"})  # what the status call answers next
 
     def log_message(self, *args: object) -> None:
         pass
@@ -136,6 +139,9 @@ class FakeCertify(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/v1/certify/credentials/status":
+            FakeCertify.status_calls.append(body)
+            return self._send(*FakeCertify.status_answer)
         if self.path != "/v1/certify/ledger-search":
             return self._send(404)
         FakeCertify.searches.append(body)
@@ -170,6 +176,8 @@ class Certify:
     def forget(self) -> None:
         FakeCertify.searches.clear()
         FakeCertify.status_list_fetches.clear()
+        FakeCertify.status_calls.clear()
+        FakeCertify.status_answer = (200, {"credentialId": "x"})
 
 
 CERTIFY = Certify()
@@ -274,6 +282,116 @@ def test_issue_dates_render_in_the_configured_zone() -> None:
     assert "2026-12-01 08:30 JST" in row, row
 
 
+SEARCH = {"field": "tokenSub", "value": "st900001"}
+
+
+def _row_html(html: str, cid: str) -> str:
+    return html.split(cid, 1)[1].split("</tr>", 1)[0]
+
+
+def _action_form(html: str, cid: str, action: str) -> dict[str, str]:
+    """The hidden fields of the row's Revoke or Restore form, as the browser would send them."""
+    row = _row_html(html, cid)
+    forms = [f for f in row.split("<form")[1:] if f'value="{action}"' in f]
+    assert len(forms) == 1, f"{cid} should offer {action} exactly once: {row}"
+    fields = dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)"', forms[0]))
+    return {**fields, "action": action}  # the clicked button's name and value
+
+
+def _offers(table: str, cid: str) -> list[str]:
+    return re.findall(r'name="action" value="(\w+)"', _row_html(table, cid))
+
+
+def test_an_active_row_offers_revoke_a_revoked_row_restore_and_a_not_revocable_row_neither() -> None:
+    c = _registrar()
+    r = c.get("/registrar", params=SEARCH)
+    transcript, badge = _tables(r.text)["AIT Transcript"], _tables(r.text)["Example Badge"]
+    assert _offers(transcript, "bbbb2222") == ["revoke"]
+    assert _offers(transcript, "aaaa1111") == ["restore"]
+    not_revocable = _row_html(badge, "cccc3333")
+    assert _offers(badge, "cccc3333") == [] and "<form" not in not_revocable
+    # Both actions ask the browser to confirm before the form is sent.
+    assert _row_html(transcript, "bbbb2222").count("confirm(") == 1
+    assert _row_html(transcript, "aaaa1111").count("confirm(") == 1
+
+
+def _act(c: TestClient, cid: str, action: str):
+    page = c.get("/registrar", params=SEARCH).text
+    CERTIFY.forget()
+    fields = _action_form(page, cid, action)
+    return c.post("/registrar/credentials/status", data=fields, follow_redirects=False)
+
+
+def test_revoke_sends_status_true_for_the_chosen_credential_only_and_shows_the_notice() -> None:
+    c = _registrar()
+    r = _act(c, "bbbb2222", "revoke")
+    assert r.status_code == 303
+    assert [(x["credentialId"], x["status"]) for x in FakeCertify.status_calls] == [
+        ("https://ait.example/credential/bbbb2222", True)], FakeCertify.status_calls
+    FakeCertify.searches.clear()
+    back = c.get(r.headers["location"])  # the redirect carries the same search
+    assert [x["indexedAttributesEquals"] for x in FakeCertify.searches] == [{"tokenSub": "st900001"}] * 2
+    assert "0 to 60 seconds from now" in back.text, back.text
+    assert "happen" not in back.text
+    assert "aaaa1111" in back.text  # the student's other credentials are still listed, untouched
+
+
+def test_restore_sends_status_false_for_the_chosen_credential_only_and_shows_the_notice() -> None:
+    c = _registrar()
+    r = _act(c, "aaaa1111", "restore")
+    assert r.status_code == 303
+    assert [(x["credentialId"], x["status"]) for x in FakeCertify.status_calls] == [
+        ("https://ait.example/credential/aaaa1111", False)], FakeCertify.status_calls
+    assert "0 to 60 seconds from now" in c.get(r.headers["location"]).text
+
+
+def test_the_status_call_names_the_credentials_status_list_entry() -> None:
+    c = _registrar()
+    _act(c, "bbbb2222", "revoke")
+    entry = FakeCertify.status_calls[0]["credentialStatus"]
+    assert entry["statusListIndex"] == 12 and entry["statusPurpose"] == "revocation"
+    assert entry["type"] == "BitstringStatusListEntry"
+    assert entry["statusListCredential"].endswith(f"/credentials/status-list/{LIST}"), entry
+    assert entry["id"] == entry["statusListCredential"] + "#12", entry
+
+
+def test_a_refused_status_call_shows_certifys_answer_says_nothing_changed_and_no_notice() -> None:
+    c = _registrar()
+    page = c.get("/registrar", params=SEARCH).text
+    fields = _action_form(page, "bbbb2222", "revoke")
+    FakeCertify.status_answer = (400, {"errors": [{"errorCode": "credential_already_revoked_xyz"}]})
+    r = c.post("/registrar/credentials/status", data=fields, follow_redirects=False)
+    back = c.get(r.headers["location"])
+    assert "credential_already_revoked_xyz" in back.text, back.text
+    assert "didn&#39;t happen" in back.text or "didn't happen" in back.text
+    assert "0 to 60 seconds" not in back.text
+    assert "bbbb2222" in back.text  # back on the same search
+
+
+def test_an_unreachable_certify_says_the_change_did_not_happen_and_no_notice() -> None:
+    c = _registrar()
+    page = c.get("/registrar", params=SEARCH).text
+    fields = _action_form(page, "bbbb2222", "revoke")
+    CERTIFY.down()
+    try:
+        r = c.post("/registrar/credentials/status", data=fields, follow_redirects=False)
+    finally:
+        CERTIFY.up()
+    back = c.get(r.headers["location"])
+    assert "didn&#39;t happen" in back.text or "didn't happen" in back.text, back.text
+    assert "0 to 60 seconds" not in back.text
+
+
+def test_the_status_route_needs_a_registrar() -> None:
+    db.reset_db()
+    CERTIFY.forget()
+    r = TestClient(app).post("/registrar/credentials/status", follow_redirects=False,
+                             data={"credential_id": "x", "action": "revoke", "status_list": LIST, "status_index": "1",
+                                  "status_purpose": "revocation", **SEARCH})
+    assert r.status_code == 303 and r.headers["location"] == "/registrar/login"
+    assert FakeCertify.status_calls == []
+
+
 def test_the_portal_refuses_to_start_without_searchable_fields_naming_the_setting() -> None:
     env = {k: v for k, v in os.environ.items() if k != "PORTAL_SEARCHABLE_FIELDS"}
     started = subprocess.run([sys.executable, "-c", "import portal.main"], cwd=ROOT, env=env,
@@ -290,6 +408,13 @@ def main() -> None:
     test_an_unreachable_certify_says_so_and_not_found_nothing()
     test_issue_dates_render_in_the_configured_zone()
     test_the_portal_refuses_to_start_without_searchable_fields_naming_the_setting()
+    test_an_active_row_offers_revoke_a_revoked_row_restore_and_a_not_revocable_row_neither()
+    test_revoke_sends_status_true_for_the_chosen_credential_only_and_shows_the_notice()
+    test_restore_sends_status_false_for_the_chosen_credential_only_and_shows_the_notice()
+    test_the_status_call_names_the_credentials_status_list_entry()
+    test_a_refused_status_call_shows_certifys_answer_says_nothing_changed_and_no_notice()
+    test_an_unreachable_certify_says_the_change_did_not_happen_and_no_notice()
+    test_the_status_route_needs_a_registrar()
     print("portal/test_search.py: all tests passed")
 
 

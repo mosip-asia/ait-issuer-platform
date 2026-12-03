@@ -115,7 +115,21 @@
           <span class="badge">Not revocable</span>
           {% endif %}
         </td>
-        <td class="actions"></td>
+        <td class="actions">
+          {% if vc.state in ('active', 'revoked') %}
+          {% set revoking = vc.state == 'active' %}
+          <form method="post" action="/registrar/credentials/status"
+                onsubmit="return confirm('{{ 'Revoke' if revoking else 'Restore' }} this credential? Verifiers will {{ 'reject' if revoking else 'accept' }} it from the next minute mark.')">
+            <input type="hidden" name="credential_id" value="{{ vc.credentialId }}">
+            <input type="hidden" name="status_list" value="{{ vc.statusListCredentialUrl }}">
+            <input type="hidden" name="status_index" value="{{ vc.statusListIndex }}">
+            <input type="hidden" name="status_purpose" value="{{ vc.statusPurpose }}">
+            <input type="hidden" name="field" value="{{ field }}">
+            <input type="hidden" name="value" value="{{ value }}">
+            <button type="submit" name="action" value="{{ 'revoke' if revoking else 'restore' }}" class="btn btn-small{% if revoking %} btn-danger{% endif %}">{{ 'Revoke' if revoking else 'Restore' }}</button>
+          </form>
+          {% endif %}
+        </td>
       </tr>
       {% endfor %}
     </tbody>
