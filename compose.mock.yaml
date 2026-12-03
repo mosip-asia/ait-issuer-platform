@@ -66,7 +66,6 @@ services:
       - "vdr.localhost:host-gateway"
       - "vcga.localhost:host-gateway"
     environment:
-      - AIT_DEMO_DB=/demo/.demo-state/demo_requests.db
       - INJI_WEB_URL=${INJI_WEB_URL}
       - INJI_VERIFY_URL=${INJI_VERIFY_URL}
       - CERTIFY_PUBLIC_BASE_URL=${CERTIFY_PUBLIC_BASE_URL}

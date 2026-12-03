@@ -522,11 +522,11 @@ Two servers. Port 80 is the ingress of transcript-demo: it routes `/contexts/` t
 
 ### `demo-app`
 
-The Portal. Its image already contains `src/portal/`; the source mounts and uvicorn's `--reload` are for local development, and the `vc-stack/config` and `installations` mounts let `run-demo.sh` render the issuer lists in this container. A deployment needs only `.demo-state` persistent.
+The Portal. Its image already contains `src/portal/`; the source mounts and uvicorn's `--reload` are for local development, and the `vc-stack/config` and `installations` mounts let `run-demo.sh` render the issuer lists in this container. Nothing it keeps is persistent: the request database is a file inside the container, lost when the container is recreated.
 
 | Kind | Name | Source | Scope | Notes |
 |---|---|---|---|---|
-| env | `AIT_DEMO_DB` | | shared | `/demo/.demo-state/demo_requests.db`, the request database (SQLite) |
+| env | `AIT_DEMO_DB` | | shared | Not set: the request database (SQLite) is the Portal's default, `/app/demo_requests.db` inside the container |
 | env | `INJI_WEB_URL` | | environment | Student deep links (test harness) |
 | env | `INJI_VERIFY_URL` | | environment | Links to the Verify UI |
 | env | `CERTIFY_PUBLIC_BASE_URL` | | environment | Read only by the issuer-list render |
@@ -542,7 +542,6 @@ The Portal. Its image already contains `src/portal/`; the source mounts and uvic
 | env | `PORTAL_SEARCHABLE_FIELDS` | | installation | The fields staff search issued credentials by, comma-separated, the first the page's default. They equal the names of the installation's `mosip.certify.indexed-mappings.*` properties, since Certify searches only those; `tests/test_installations.py` fails when they differ |
 | mount | `/demo/src/portal` | `src/portal` | shared | Development only |
 | mount | `/demo/scripts` | `scripts` | shared | Development only |
-| mount | `/demo/.demo-state` | `.demo-state` | shared | The request database; persistent |
 | mount | `/demo/vc-stack/config` | `vc-stack/config` | shared | Render output (phone-only files) |
 | mount | `/demo/deploy` | `deploy` | shared | Render output (`mimoto-issuers-config.json`) |
 | port | `4100:4100` | | shared | Public: the Portal |
