@@ -109,9 +109,7 @@
               {% endif %}
             </td>
             <td class="actions">
-              {% if not vc.revoked and vc.revocable and vc.revoke_pending %}
-              <button type="button" class="btn btn-small btn-danger" disabled title="Revoke submitted, waiting on Certify's status-list batch job, can take up to a minute">{{ icon('clock', 13) }} Revoking…</button>
-              {% elif not vc.revoked and vc.revocable %}
+              {% if not vc.revoked and vc.revocable %}
               <form method="post" action="/registrar/students/{{ s.id }}/{{ degree.degreeId }}/transcripts/revoke"
                     onsubmit="if (!confirm('Revoke this transcript VC for {{ s.fullName }} ({{ degree.level }}: {{ degree.academicProgram }})? This cannot be undone, and can take up to a minute to show as Revoked here.')) return false;
                               var btn = this.querySelector('button'); btn.disabled = true; btn.textContent = 'Revoking…';">
@@ -138,10 +136,6 @@
       {% endif %}
       {% if pending_request %}
       <p class="subtitle" style="margin:0.5rem 0 0;">A request is already pending. Approve or reject it above.</p>
-      {% elif not awaiting_claim and not active_vc %}
-      <form method="post" action="/registrar/students/{{ s.id }}/{{ degree.degreeId }}/reissue">
-        <button type="submit" class="btn btn-small">{{ icon('plus-circle', 13) }} Issue without request</button>
-      </form>
       {% endif %}
       </div>
     </details>
