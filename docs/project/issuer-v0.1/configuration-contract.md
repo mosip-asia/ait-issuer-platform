@@ -531,6 +531,8 @@ The Portal. Its image already contains `src/portal/`; the source mounts and uvic
 | env | `INJI_VERIFY_URL` | | environment | Links to the Verify UI |
 | env | `CERTIFY_PUBLIC_BASE_URL` | | environment | Read only by the issuer-list render |
 | env | `INSTALLATION` | | installation | Which directory the render writes into |
+| env | `CERTIFY_BASE_URL` | | environment | Not set: the Portal's default, `http://certify-nginx/v1/certify`, Certify's API through its nginx on Certify's network (`certify-network`, named `${COMPOSE_PROJECT_NAME}-certify-net`), which the Portal joins. The issuer metadata, ledger search, status lists, and the revoke and restore call |
+| env | `CERTIFY_DID_URL` | | environment | Not set: the Portal's default, `http://certify-nginx/.well-known/did.json`, where the Portal reads the issuer's `did:key` for ledger search |
 | env_file | `deploy/<name>/authorization-server.env` | | installation | The Authorization Server's five settings ([Authorization Server](#authorization-server)), each overridable in `vc-stack/.env` |
 | env | `AUTH_SERVER_ISSUER` | | environment | The issuer-list render (phone metadata) |
 | env | `AUTH_SERVER_JWKS_URL` | | environment | Not read |
