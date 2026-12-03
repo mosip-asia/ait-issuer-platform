@@ -70,6 +70,7 @@ services:
       - INSTALLATION=${INSTALLATION}
     env_file:
       - ./deploy/${INSTALLATION}/authorization-server.env
+      - ./deploy/${INSTALLATION}/portal.env
     volumes:
       - ./src/portal:/app/src/portal
       - ./scripts:/app/scripts

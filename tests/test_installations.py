@@ -1,5 +1,6 @@
 """Every installation's sign-in identities match its adapter CSV: one Keycloak user per CSV row, with the row's `id`
 as username, plus the smoke's unknown persona, which signs in but has no row; and the smoke personas among them.
+Every installation's Portal settings file sets a valid time zone.
 
 Host only, no Docker. Run: python3 tests/test_installations.py
 """
@@ -14,6 +15,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 INSTALLATIONS = REPO_ROOT / "deploy"
 NAMES = sorted(p.parent.name for p in INSTALLATIONS.glob("*/smoke.json"))
+
+sys.path.insert(0, str(REPO_ROOT / "src"))
+from portal import times  # noqa: E402
 
 
 def csv_ids(installation: str) -> list[str]:
@@ -65,6 +69,17 @@ def test_the_unknown_smoke_persona_can_sign_in_but_has_no_record() -> None:
         for fixture in smoke_fixtures(installation):
             assert isinstance(fixture["unknown"], str) and fixture["unknown"], (installation, fixture["scope"])
             assert fixture["unknown"] not in csv_ids(installation), (installation, fixture["scope"], fixture["unknown"])
+
+
+def portal_settings(installation: str) -> dict[str, str]:
+    """The installation's Portal settings file (Compose's env_file for demo-app), as KEY=VALUE pairs."""
+    lines = (INSTALLATIONS / installation / "portal.env").read_text(encoding="utf-8").splitlines()
+    return dict(line.split("=", 1) for line in lines if line.strip() and not line.startswith("#"))
+
+
+def test_every_installations_portal_sets_a_valid_time_zone() -> None:
+    for installation in NAMES:
+        times.installation_zone(portal_settings(installation).get(times.ZONE_SETTING))
 
 
 if __name__ == "__main__":
