@@ -1,6 +1,6 @@
 # AIT Issuer platform
 
-The Issuer platform, the product that AIT's transcript service and the sandbox hackathon each deploy as an Installation. Terms agreed on 2026-10-19; Hard copy, Pilot and Adapter added 2026-10-20; Issuer and Issuer platform told apart on 2026-10-30; Data-provider plugin added, and the Gateway made optional, on 2026-11-02 ([ADR 0001](docs/adr/0001-approval-gate-beside-the-data-path.md)).
+The Issuer platform, the product that AIT's transcript service and the sandbox hackathon each deploy as an Installation. Terms agreed on 2026-10-19; Hard copy, Pilot and Adapter added 2026-10-20; Issuer and Issuer platform told apart on 2026-10-30; Data-provider plugin added, and the Gateway made optional, on 2026-11-02 ([ADR 0001](docs/adr/0001-approval-gate-beside-the-data-path.md)); Issued credential added, and Hard copy rewritten as the Wallet's PDF, on 2026-12-03.
 
 ## Language
 
@@ -64,8 +64,11 @@ _Avoid_: public registry, registry host, CDN, trust registry (that is the truste
 Any OpenID4VCI-conformant holder application. The Issuer platform promises a valid credential offer and nothing about the wallet; Inji Web is used only to test issuance.
 _Avoid_: web wallet (as a deliverable), student catalog, walletless mode
 
+**Issued credential**:
+One credential Certify signed. Every Wallet download is a new one, with its own ID and its own place on the revocation list. Revocation acts on one issued credential.
+
 **Hard copy**:
-The PDF the Portal renders from the VC Lab template, carrying a credential in its QR code, verifiable online by the Verifier. The Portal obtains and redeems the credential for it and stores nothing. It always prints with the current template, so a credential issued before a template change prints in the new layout.
+The PDF a Wallet prints through the Issuer platform's Mimoto, from the VC Lab template, carrying the issued credential in its QR code and verifiable by the Verifier. Revoking the credential revokes its hard copies.
 _Avoid_: walletless PDF, printed credential, paper transcript (when the PDF is meant)
 
 **Credential configuration id**:
