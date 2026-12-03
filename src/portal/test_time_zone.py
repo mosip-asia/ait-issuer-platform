@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from datetime import datetime
@@ -22,7 +23,7 @@ os.environ["PORTAL_TIME_ZONE"] = "Asia/Tokyo"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from portal import certify_client, db  # noqa: E402
+from portal import certify_client, db, times  # noqa: E402
 from portal.fixtures import list_students  # noqa: E402
 from portal.main import app  # noqa: E402
 
@@ -69,9 +70,42 @@ def test_a_ledger_issue_date_without_a_zone_is_read_as_utc_and_shown_in_the_inst
         certify_client.list_credentials = lambda registration_no: []
 
 
+def _start_portal(zone: str | None) -> subprocess.CompletedProcess[str]:
+    """Load the Portal's app the way uvicorn does (portal.main:app), in a fresh process."""
+    env = {k: v for k, v in os.environ.items() if k != "PORTAL_TIME_ZONE"}
+    if zone is not None:
+        env["PORTAL_TIME_ZONE"] = zone
+    return subprocess.run(
+        [sys.executable, "-c", "import portal.main"], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60
+    )
+
+
+def test_the_portal_refuses_to_start_without_a_zone_naming_the_setting() -> None:
+    started = _start_portal(None)
+    assert started.returncode != 0 and "PORTAL_TIME_ZONE is not set" in started.stderr, started.stderr
+
+
+def test_the_portal_refuses_to_start_with_an_invalid_zone_naming_the_setting() -> None:
+    started = _start_portal("Mars/Olympus_Mons")
+    assert started.returncode != 0, started.stderr
+    assert "PORTAL_TIME_ZONE='Mars/Olympus_Mons' is not an IANA time zone" in started.stderr, started.stderr
+
+
+def test_the_time_module_refuses_a_time_without_a_zone() -> None:
+    try:
+        times.parse("2026-12-02T08:03:58")
+    except ValueError as exc:
+        assert "without a zone" in str(exc)
+    else:
+        raise AssertionError("a time without a zone was accepted")
+
+
 def main() -> None:
     test_the_request_queue_shows_times_in_the_installations_zone()
     test_a_ledger_issue_date_without_a_zone_is_read_as_utc_and_shown_in_the_installations_zone()
+    test_the_portal_refuses_to_start_without_a_zone_naming_the_setting()
+    test_the_portal_refuses_to_start_with_an_invalid_zone_naming_the_setting()
+    test_the_time_module_refuses_a_time_without_a_zone()
     print("portal/test_time_zone.py: all tests passed")
 
 
