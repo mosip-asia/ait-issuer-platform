@@ -50,7 +50,7 @@
       <tr>
         <td>{{ s.fullName if s else row.student_id }}<br><span class="subtitle">{{ row.student_id }}</span></td>
         <td>{{ (d.level + ": " + d.academicProgram) if d else row.degree_id }}</td>
-        <td>{{ row.created_at|bkk }}</td>
+        <td>{{ row.created_at|local_time }}</td>
         <td class="actions">
           <form method="post" action="/registrar/requests/{{ row.student_id }}/{{ row.degree_id }}/approve">
             <button type="submit" class="btn btn-small">{{ icon('check-circle', 13) }} Approve</button>
@@ -100,7 +100,7 @@
           {% for vc in vcs %}
           <tr>
             <td><code class="credential-id">{{ vc.credentialId.split('/')[-1] }}</code></td>
-            <td>{{ vc.issueDate|bkk }}</td>
+            <td>{{ vc.issueDate|ledger_time|local_time }}</td>
             <td>
               {% if vc.revoked %}
               <span class="badge badge-rejected">{{ icon('x-circle', 13) }} Revoked</span>
@@ -176,7 +176,7 @@
           <span class="badge badge-rejected">{{ icon('x-circle', 13) }} Rejected</span>
           {% endif %}
         </td>
-        <td>{{ row.decided_at|bkk }}</td>
+        <td>{{ row.decided_at|local_time }}</td>
       </tr>
       {% endfor %}
     </tbody>

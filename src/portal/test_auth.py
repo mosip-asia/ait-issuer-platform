@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 _db_file = tempfile.NamedTemporaryFile(delete=False, suffix=".db")
 _db_file.close()
 os.environ["AIT_DEMO_DB"] = _db_file.name
+os.environ["PORTAL_TIME_ZONE"] = "Asia/Bangkok"
 
 from fastapi.testclient import TestClient  # noqa: E402
 

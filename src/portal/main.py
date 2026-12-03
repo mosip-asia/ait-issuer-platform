@@ -3,33 +3,21 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
-from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from portal import auth, certify_client, db, fixtures, requests as req_workflow
+from portal import auth, certify_client, db, fixtures, requests as req_workflow, times
 
-BANGKOK = ZoneInfo("Asia/Bangkok")
-
-
-def _bangkok(value: str | None) -> str:
-    """Render a stored/Certify timestamp (always UTC, sometimes naive) in
-    Bangkok local time for display — both portals show one timezone."""
-    if not value:
-        return ""
-    dt = datetime.fromisoformat(value)
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(BANGKOK).strftime("%Y-%m-%d %H:%M ICT")
-
+# Read once, when the Portal starts: a missing or invalid zone stops it here, naming the setting.
+ZONE = times.installation_zone(os.environ.get(times.ZONE_SETTING))
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
-TEMPLATES.env.filters["bkk"] = _bangkok
+TEMPLATES.env.filters["local_time"] = lambda value: times.display(value, ZONE)
+TEMPLATES.env.filters["ledger_time"] = times.ledger_issue_date
 
 app = FastAPI(title="AIT Transcript VC Demo")
 
