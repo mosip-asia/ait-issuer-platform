@@ -54,8 +54,24 @@ def test_the_request_queue_shows_times_in_the_installations_zone() -> None:
         assert all(t in (before, after) for t in shown), (shown, before, after)
 
 
+def test_a_ledger_issue_date_without_a_zone_is_read_as_utc_and_shown_in_the_installations_zone() -> None:
+    db.reset_db()
+    # The real ledger's issueDate has no zone (2026-12-02 credential-tracking probe); Certify stores it in UTC.
+    issued = [{"credentialId": "x", "issueDate": "2026-12-02T08:03:58.642", "revoked": False, "revocable": False}]
+    certify_client.list_credentials = lambda registration_no: issued
+    try:
+        student, registrar = TestClient(app), TestClient(app)
+        student.post("/student/login", data={"persona_id": STUDENT["id"]})
+        registrar.post("/registrar/login", data={"persona_id": "registrar-001"})
+        for page in (student.get("/student").text, registrar.get("/registrar").text):
+            assert "2026-12-02 17:03 JST" in page, page
+    finally:
+        certify_client.list_credentials = lambda registration_no: []
+
+
 def main() -> None:
     test_the_request_queue_shows_times_in_the_installations_zone()
+    test_a_ledger_issue_date_without_a_zone_is_read_as_utc_and_shown_in_the_installations_zone()
     print("portal/test_time_zone.py: all tests passed")
 
 
