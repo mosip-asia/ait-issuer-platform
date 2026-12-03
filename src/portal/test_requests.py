@@ -325,48 +325,45 @@ def test_multi_degree_student_gets_jump_nav_and_login_warning() -> None:
     assert "own Keycloak login" in html
 
 
-def test_registrar_reissue_button_hidden_while_awaiting_claim() -> None:
-    """Reproduces the reported bug: clicking 'Issue new transcript' twice
-    before the student claims it must not create two approved rows, and the
-    button must be hidden (not just disabled) once approved-and-unclaimed."""
+def test_staff_page_has_no_reissue_and_reissue_route_is_gone() -> None:
+    """A student gets a new credential by downloading again, so staff cannot
+    reissue: no button on the page, and the old route does not exist."""
     db.reset_db()
     c_reg = TestClient(app)
     sid = STUDENT_A["id"]
     c_reg.post("/registrar/login", data={"persona_id": "registrar-001"}, follow_redirects=True)
-    c_reg.post(f"/registrar/students/{sid}/{DEGREE_A1}/reissue", follow_redirects=True)
-
     html = c_reg.get("/registrar").text
-    assert "nothing appears here until the student actually claims it" in html
+    assert "Issue without request" not in html
+    assert "/reissue" not in html
+    r = c_reg.post(f"/registrar/students/{sid}/{DEGREE_A1}/reissue", follow_redirects=False)
+    assert r.status_code in (404, 405)
+    assert req_workflow.list_request_history(sid, DEGREE_A1) == []
 
-    c_reg.post(f"/registrar/students/{sid}/{DEGREE_A1}/reissue", follow_redirects=True)
-    history = req_workflow.list_request_history(sid, DEGREE_A1)
-    assert len(history) == 1
 
-
-def test_reissue_after_revoke_shows_awaiting_and_hides_button() -> None:
-    """Reported bug: with every VC revoked, 'Issue without request' seemed to do
-    nothing (the button stayed, no feedback) and each click added another approval."""
-    original = certify_client.list_credentials
+def test_revoke_shows_notice_and_no_revoking_state() -> None:
+    """After a revoke the staff page shows the notice and nothing else: no
+    'Revoking...' state kept on the Portal's side."""
+    original_list, original_revoke = certify_client.list_credentials, certify_client.revoke_credential
+    revoked: list[str] = []
+    cred = {"credentialId": "x", "issueDate": "2026-01-01T00:00:00", "revoked": False, "revocable": True}
     try:
         db.reset_db()
         c_reg = TestClient(app)
         sid = STUDENT_A["id"]
         c_reg.post("/registrar/login", data={"persona_id": "registrar-001"}, follow_redirects=True)
-        certify_client.list_credentials = lambda registration_no: [
-            {"credentialId": "x", "issueDate": "2000-01-01T00:00:00", "revoked": True, "revocable": True}
-        ]
-        c_reg.post(f"/registrar/students/{sid}/{DEGREE_A1}/reissue", follow_redirects=True)
-        html = c_reg.get("/registrar").text
-        assert "New transcript approved" in html
-        c_reg.post(f"/registrar/students/{sid}/{DEGREE_A1}/reissue", follow_redirects=True)
-        assert len(req_workflow.list_request_history(sid, DEGREE_A1)) == 1
-        # Once the student claims (a VC issued after the approval), it's no longer awaiting.
-        certify_client.list_credentials = lambda registration_no: [
-            {"credentialId": "y", "issueDate": "2999-01-01T00:00:00", "revoked": False, "revocable": True}
-        ]
-        assert "New transcript approved" not in c_reg.get("/registrar").text
+        certify_client.list_credentials = lambda registration_no: [dict(cred)]
+        certify_client.revoke_credential = lambda row: revoked.append(row["credentialId"])
+        r = c_reg.post(
+            f"/registrar/students/{sid}/{DEGREE_A1}/transcripts/revoke",
+            data={"credential_id": "x"},
+            follow_redirects=True,
+        )
+        assert revoked == ["x"]
+        assert "Revoke submitted" in r.text
+        assert "waiting on Certify" not in r.text
+        assert "waiting on Certify" not in c_reg.get("/registrar").text
     finally:
-        certify_client.list_credentials = original
+        certify_client.list_credentials, certify_client.revoke_credential = original_list, original_revoke
 
 
 def test_student_awaiting_claim_after_revoke_has_no_request_button_and_sees_refusal() -> None:
@@ -409,8 +406,8 @@ def main() -> None:
     test_active_vc_still_shows_wallet_access()
     test_student_sees_full_request_history()
     test_multi_degree_student_gets_jump_nav_and_login_warning()
-    test_registrar_reissue_button_hidden_while_awaiting_claim()
-    test_reissue_after_revoke_shows_awaiting_and_hides_button()
+    test_staff_page_has_no_reissue_and_reissue_route_is_gone()
+    test_revoke_shows_notice_and_no_revoking_state()
     test_student_awaiting_claim_after_revoke_has_no_request_button_and_sees_refusal()
     print("portal/test_requests.py: all tests passed")
 

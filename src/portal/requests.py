@@ -29,11 +29,6 @@ KEYCLOAK_LOGOUT_URL = (
     "?client_id=" + AUTH_SERVER_WALLET_CLIENT_ID + "&post_logout_redirect_uri=" + INJI_WEB_URL + "/redirect"
 )
 
-# ponytail: fixed TTL guard, not a retry/cancel flow — if Certify's status-list
-# batch job never confirms a revoke (misconfig, outage), the button just
-# unsticks itself after this long instead of staying "Revoking…" forever.
-REVOKE_PENDING_TTL_SECONDS = 300
-
 
 class RequestWorkflowError(Exception):
     """Invalid or duplicate workflow transition."""
@@ -196,46 +191,3 @@ def claim_panel_for_student(student_id: str, degree_id: str) -> dict[str, str] |
         "inji_verify_url": INJI_VERIFY_URL,
         "keycloak_logout_url": KEYCLOAK_LOGOUT_URL,
     }
-
-
-def mark_revoke_requested(credential_id: str) -> None:
-    """Record that a revoke was submitted for this VC, so the registrar UI can
-    keep showing it as in-flight across page reloads until Certify's
-    status-list batch job actually confirms it (see PLAN.md's revoke-UX fix)."""
-    conn = db.connect()
-    try:
-        conn.execute(
-            "INSERT OR REPLACE INTO pending_revocations (credential_id, requested_at) VALUES (?, ?)",
-            (credential_id, _utc_now_iso()),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def clear_revoke_pending(credential_id: str) -> None:
-    conn = db.connect()
-    try:
-        conn.execute("DELETE FROM pending_revocations WHERE credential_id = ?", (credential_id,))
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def is_revoke_pending(credential_id: str) -> bool:
-    conn = db.connect()
-    try:
-        row = conn.execute(
-            "SELECT requested_at FROM pending_revocations WHERE credential_id = ?",
-            (credential_id,),
-        ).fetchone()
-    finally:
-        conn.close()
-    if row is None:
-        return False
-    requested_at = datetime.fromisoformat(row["requested_at"])
-    age_seconds = (datetime.now(timezone.utc) - requested_at).total_seconds()
-    if age_seconds > REVOKE_PENDING_TTL_SECONDS:
-        clear_revoke_pending(credential_id)
-        return False
-    return True

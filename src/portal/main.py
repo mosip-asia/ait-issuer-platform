@@ -226,12 +226,6 @@ def registrar_home(request: Request):
     try:
         for row in student_degree_rows:
             vcs = certify_client.list_credentials(row["degree"]["registrationNo"])
-            for vc in vcs:
-                if vc["revoked"]:
-                    req_workflow.clear_revoke_pending(vc["credentialId"])
-                    vc["revoke_pending"] = False
-                else:
-                    vc["revoke_pending"] = req_workflow.is_revoke_pending(vc["credentialId"])
             row["transcripts"] = vcs
             row["active_vc"] = next((v for v in vcs if not v["revoked"]), None)
             row["awaiting_claim"] = req_workflow.is_awaiting_claim(row["request"], vcs)
@@ -289,23 +283,10 @@ def registrar_revoke_transcript(
             for row in certify_client.list_credentials(degree["registrationNo"]):
                 if row["credentialId"] == credential_id:
                     certify_client.revoke_credential(row)
-                    req_workflow.mark_revoke_requested(credential_id)
                     notice = "Revoke submitted. Certify batches status-list updates, so it can take up to a minute to show as Revoked below. Refresh to check."
                     return _redirect(f"/registrar?notice={quote(notice)}")
         except certify_client.CertifyUnavailableError as exc:
             return _redirect(f"/registrar?action_error={quote(str(exc))}")
-    return _redirect("/registrar")
-
-
-@app.post("/registrar/students/{student_id}/{degree_id}/reissue")
-def registrar_reissue(request: Request, student_id: str, degree_id: str) -> RedirectResponse:
-    if not auth.get_registrar_id(request):
-        return _redirect("/registrar/login")
-    try:
-        req_workflow.create_request(student_id, degree_id)
-        req_workflow.approve_request(student_id, degree_id)
-    except req_workflow.RequestWorkflowError as exc:
-        return _redirect(f"/registrar?action_error={quote(str(exc))}")
     return _redirect("/registrar")
 
 
