@@ -15,6 +15,9 @@ name: ${COMPOSE_PROJECT_NAME}-mock
 networks:
   mock-network:
     name: ${COMPOSE_PROJECT_NAME}-mock-net
+  # Certify's network (compose.certify.yaml), named again here so the Portal reaches certify-nginx's internal API.
+  certify-network:
+    name: ${COMPOSE_PROJECT_NAME}-certify-net
 
 services:
   keycloak:
@@ -82,6 +85,7 @@ services:
       - "traefik.http.services.portal.loadbalancer.server.port=4100"
     networks:
       - mock-network
+      - certify-network
 
   gateway:
     profiles:
