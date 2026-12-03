@@ -1,6 +1,7 @@
 """Every installation's sign-in identities match its adapter CSV: one Keycloak user per CSV row, with the row's `id`
 as username, plus the smoke's unknown persona, which signs in but has no row; and the smoke personas among them.
-Every installation's Portal settings file sets a valid time zone.
+Every installation's Portal settings file sets a valid time zone, and searchable fields equal to the fields Certify
+indexes for that installation.
 
 Host only, no Docker. Run: python3 tests/test_installations.py
 """
@@ -17,7 +18,7 @@ INSTALLATIONS = REPO_ROOT / "deploy"
 NAMES = sorted(p.parent.name for p in INSTALLATIONS.glob("*/smoke.json"))
 
 sys.path.insert(0, str(REPO_ROOT / "src"))
-from portal import times  # noqa: E402
+from portal import certify_client, times  # noqa: E402
 
 
 def csv_ids(installation: str) -> list[str]:
@@ -80,6 +81,22 @@ def portal_settings(installation: str) -> dict[str, str]:
 def test_every_installations_portal_sets_a_valid_time_zone() -> None:
     for installation in NAMES:
         times.installation_zone(portal_settings(installation).get(times.ZONE_SETTING))
+
+
+def indexed_fields(installation: str) -> list[str]:
+    """The names of the installation's mosip.certify.indexed-mappings.* properties: the fields Certify can search."""
+    prefix = "mosip.certify.indexed-mappings."
+    lines = (INSTALLATIONS / installation / "certify" / "certify-installation.properties").read_text(encoding="utf-8")
+    return [line.split("=", 1)[0][len(prefix):] for line in lines.splitlines() if line.startswith(prefix)]
+
+
+def test_every_installations_portal_searches_exactly_the_fields_certify_indexes() -> None:
+    for installation in NAMES:
+        fields = certify_client.searchable_fields(portal_settings(installation).get(certify_client.FIELDS_SETTING))
+        indexed = indexed_fields(installation)
+        assert indexed, installation
+        assert sorted(fields) == sorted(indexed), (installation, fields, indexed)
+        assert len(fields) == len(set(fields)), (installation, fields)
 
 
 if __name__ == "__main__":
