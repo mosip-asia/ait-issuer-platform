@@ -12,9 +12,6 @@ deploy/*/mimoto/
 deploy/*/vdr/templates/mimoto-issuers-config.json
 deploy/*/vdr/templates/mimoto-trusted-verifiers.json
 deploy/*/vdr/templates/mosip-cbeff.xsd
-deploy/*/vdr/templates/credential-template.html
-# ...but base's is the committed fallback template those mounts copy, not a mount point.
-!deploy/base/vdr/templates/credential-template.html
 # An organisation's Background (its paper) is published on its own VDR, never committed: any image under an
 # Installation's VDR templates folder. Brand assets (logos) live in vdr/assets/ and are committed.
 # Linux matches extensions case-sensitively, so each letter takes both cases.
@@ -34,6 +31,12 @@ deploy/*/vdr/templates/**/*.[wW][oO][fF][fF]
 deploy/*/vdr/templates/**/*.[wW][oO][fF][fF]2
 # The print check's font, taken from Debian for the run (scripts/print-check.sh).
 deploy/*/vdr/templates/print-check/
+# Its copy of the version folder, for as long as the folder is swapped (src/tools/version_folder.py).
+deploy/*/print-check-kept/
+# What its next run finds in the folder after a killed run; the user's, so never deleted.
+deploy/*/print-check-saved/
+# Held while a print check runs, so a second one doesn't start (scripts/print-check.sh).
+.print-check.lock
 *.p12
 portal/*.db
 src/portal/*.db

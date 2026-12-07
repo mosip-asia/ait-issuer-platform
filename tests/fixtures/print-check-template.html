@@ -17,10 +17,10 @@
 </style>
 </head>
 <body>
-<!-- A generic Mimoto template that scripts/print-check.sh swaps onto the VDR under the credential's template name.
+<!-- A generic Mimoto template that scripts/print-check.sh puts in the credential's version folder on the VDR, named by the manifest.
      It prints its marker and every claim Mimoto hands it ($rowProperties: claim -> {display name: text}). -->
 <div class="page">
-#if($backgroundImage && $backgroundImage != "")<img class="background" src="$backgroundImage"/>#end
+#if($backgroundImage)<img class="background" src="$backgroundImage"/>#end
 <div class="content">
 <p>PRINT-CHECK-TEMPLATE</p>
 <p>PRINT-CHECK-THAI-ENTITY: &#x0E20;&#x0E32;&#x0E29;&#x0E32;&#x0E44;&#x0E17;&#x0E22;</p>

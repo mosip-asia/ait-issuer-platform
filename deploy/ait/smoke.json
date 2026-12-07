@@ -13,6 +13,6 @@
       "fullName",
       "courses[0].courses[0].grade"
     ],
-    "mimotoTemplate": "AITUniversity-ait-transcript-template.html"
+    "printCheck": true
   }
 ]

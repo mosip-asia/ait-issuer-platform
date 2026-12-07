@@ -1,0 +1,10 @@
+{
+  "format": "vc-lab-package",
+  "formatVersion": 1,
+  "credentialConfigId": "ait-transcript",
+  "version": "v1",
+  "components": {
+    "template": "template.html",
+    "background": null
+  }
+}
