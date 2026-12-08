@@ -15,6 +15,8 @@ from portal import auth, certify_client, db, fixtures, requests as req_workflow,
 # Read once, when the Portal starts: a missing or invalid zone stops it here, naming the setting.
 ZONE = times.installation_zone(os.environ.get(times.ZONE_SETTING))
 SEARCHABLE_FIELDS = certify_client.searchable_fields(os.environ.get(certify_client.FIELDS_SETTING))
+for _setting in certify_client.URL_SETTINGS:
+    certify_client.required_url(_setting, os.environ.get(_setting))
 
 STATUS_NOTICE = "The change reaches Verifiers at the next minute mark, 0 to 60 seconds from now."
 

@@ -473,11 +473,22 @@ def test_the_status_route_needs_a_registrar() -> None:
     assert FakeCertify.status_calls == []
 
 
+def _start_portal_without(setting: str) -> subprocess.CompletedProcess[str]:
+    """Load the Portal's app the way uvicorn does (portal.main:app), in a fresh process, without the setting."""
+    env = {k: v for k, v in os.environ.items() if k != setting}
+    return subprocess.run([sys.executable, "-c", "import portal.main"], cwd=ROOT, env=env,
+                          capture_output=True, text=True, timeout=60)
+
+
 def test_the_portal_refuses_to_start_without_searchable_fields_naming_the_setting() -> None:
-    env = {k: v for k, v in os.environ.items() if k != "PORTAL_SEARCHABLE_FIELDS"}
-    started = subprocess.run([sys.executable, "-c", "import portal.main"], cwd=ROOT, env=env,
-                             capture_output=True, text=True, timeout=60)
+    started = _start_portal_without("PORTAL_SEARCHABLE_FIELDS")
     assert started.returncode != 0 and "PORTAL_SEARCHABLE_FIELDS is not set" in started.stderr, started.stderr
+
+
+def test_the_portal_refuses_to_start_without_certifys_urls_naming_the_setting() -> None:
+    for setting in ("CERTIFY_BASE_URL", "CERTIFY_DID_URL"):
+        started = _start_portal_without(setting)
+        assert started.returncode != 0 and f"{setting} is not set" in started.stderr, (setting, started.stderr)
 
 
 def main() -> None:
@@ -494,6 +505,7 @@ def main() -> None:
     test_issue_dates_render_in_the_configured_zone()
     test_each_issue_date_carries_its_utc_value_for_sorting_and_the_page_has_a_credential_id_filter()
     test_the_portal_refuses_to_start_without_searchable_fields_naming_the_setting()
+    test_the_portal_refuses_to_start_without_certifys_urls_naming_the_setting()
     test_an_active_row_offers_revoke_a_revoked_row_restore_and_a_not_revocable_row_neither()
     test_revoke_sends_status_true_for_the_chosen_credential_only_and_shows_the_notice()
     test_restore_sends_status_false_for_the_chosen_credential_only_and_shows_the_notice()

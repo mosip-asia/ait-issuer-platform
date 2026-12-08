@@ -15,6 +15,8 @@ _db_file.close()
 os.environ["AIT_DEMO_DB"] = _db_file.name
 os.environ["PORTAL_TIME_ZONE"] = "Asia/Bangkok"
 os.environ["PORTAL_SEARCHABLE_FIELDS"] = "tokenSub"
+os.environ["CERTIFY_BASE_URL"] = "http://certify-nginx/v1/certify"
+os.environ["CERTIFY_DID_URL"] = "http://certify-nginx/.well-known/did.json"
 
 from fastapi.testclient import TestClient  # noqa: E402
 

@@ -15,7 +15,7 @@ deploy/
 ├── ait/                       # AIT Tenant profile (academic transcript)
 │   ├── certify-installation.properties
 │   ├── authorization-server.env
-│   ├── portal.env             # The Portal's settings (time zone, searchable fields)
+│   ├── portal.env             # The Portal's settings (time zone, searchable fields, Certify's URLs)
 │   ├── vdr/                   # Tenant schemas, templates, and brand assets
 │   ├── vcga/                  # Tenant Mimoto issuer registry configuration
 │   ├── gateway.env
@@ -28,7 +28,7 @@ deploy/
 ├── hackathon/                 # Hackathon Tenant profile (developer passport & achievements)
 │   ├── certify-installation.properties
 │   ├── authorization-server.env
-│   ├── portal.env             # The Portal's settings (time zone, searchable fields)
+│   ├── portal.env             # The Portal's settings (time zone, searchable fields, Certify's URLs)
 │   ├── vdr/                   # Tenant schemas, templates, and brand assets
 │   ├── vcga/                  # Tenant Mimoto issuer registry configuration
 │   ├── gateway.env

@@ -1,6 +1,6 @@
 """Every installation's sign-in identities match its adapter CSV: one Keycloak user per CSV row, with the row's `id`
 as username, plus the smoke's unknown persona, which signs in but has no row; and the smoke personas among them.
-Every installation's Portal settings file sets a valid time zone, and searchable fields equal to the fields Certify
+Every installation's Portal settings file sets a valid time zone, Certify's URLs, and searchable fields equal to the fields Certify
 indexes for that installation.
 
 Host only, no Docker. Run: python3 tests/test_installations.py
@@ -81,6 +81,12 @@ def portal_settings(installation: str) -> dict[str, str]:
 def test_every_installations_portal_sets_a_valid_time_zone() -> None:
     for installation in NAMES:
         times.installation_zone(portal_settings(installation).get(times.ZONE_SETTING))
+
+
+def test_every_installations_portal_sets_certifys_urls() -> None:
+    for installation in NAMES:
+        for setting in certify_client.URL_SETTINGS:
+            certify_client.required_url(setting, portal_settings(installation).get(setting))
 
 
 def indexed_fields(installation: str) -> list[str]:

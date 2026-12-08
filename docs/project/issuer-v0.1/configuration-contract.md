@@ -1,6 +1,6 @@
 # Issuer platform v0.1 — configuration contract to infra
 
-Status: draft of 2026-10-21, regrouped by deployment 2026-10-30, for the handover due 2026-11-20. Terms follow [`CONTEXT.md`](../../../CONTEXT.md). This is the deployment configuration of [`contracts.md`](contracts.md) section 6. It describes both installations; their values are the directories [`installations/ait/`](../../../installations/ait/README.md) and [`installations/hackathon/`](../../../installations/hackathon/README.md), and everything else it names lives in `vc-stack/`. Any later change to this page or to either directory goes to the infra team before it is applied.
+Status: draft of 2026-10-21, regrouped by deployment 2026-10-30, for the handover due 2026-11-20. Terms follow [`CONTEXT.md`](../../../CONTEXT.md). This is the deployment configuration of [`contracts.md`](contracts.md) section 6. It describes both installations; their values are the directories [`deploy/ait/`](../../../deploy/ait/README.md) and [`deploy/hackathon/`](../../../deploy/hackathon/README.md), and everything else it names lives in `vc-stack/`. Any later change to this page or to either directory goes to the infra team before it is applied.
 
 Not yet handed to the infra team (record the date here when it happens, YYYY-MM-DD), with both `installations/<name>/` directories.
 
@@ -531,17 +531,17 @@ The Portal. Its image already contains `src/portal/`; the source mounts and uvic
 | env | `INJI_VERIFY_URL` | | environment | Links to the Verify UI |
 | env | `CERTIFY_PUBLIC_BASE_URL` | | environment | Read only by the issuer-list render |
 | env | `INSTALLATION` | | installation | Which directory the render writes into |
-| env | `CERTIFY_BASE_URL` | | environment | Not set: the Portal's default, `http://certify-nginx/v1/certify`, Certify's API through its nginx on Certify's network (`certify-network`, named `${COMPOSE_PROJECT_NAME}-certify-net`), which the Portal joins. The issuer metadata, ledger search, status lists, and the revoke and restore call |
-| env | `CERTIFY_DID_URL` | | environment | Not set: the Portal's default, `http://certify-nginx/.well-known/did.json`, where the Portal reads the issuer's `did:key` for ledger search |
 | env_file | `deploy/<name>/authorization-server.env` | | installation | The Authorization Server's five settings ([Authorization Server](#authorization-server)), each overridable in `vc-stack/.env` |
 | env | `AUTH_SERVER_ISSUER` | | environment | The issuer-list render (phone metadata) |
 | env | `AUTH_SERVER_JWKS_URL` | | environment | Not read |
 | env | `AUTH_SERVER_TOKEN_ENDPOINT` | | environment | The issuer-list render, and the smoke's token request (`vc-stack/issue_and_verify.py` runs in this image) |
 | env | `AUTH_SERVER_PUBLIC_URL` | | environment | The sign-out link, and the issuer-list render (phone metadata) |
 | env | `AUTH_SERVER_WALLET_CLIENT_ID` | | environment | The sign-out link, and the issuer-list render |
-| env_file | `deploy/<name>/portal.env` | | installation | The Portal's own settings, the two below; values in [Per-installation settings](#per-installation-settings). Neither has a default: the Portal refuses to start without it, naming it |
+| env_file | `deploy/<name>/portal.env` | | installation | The Portal's own settings, the four below; values in [Per-installation settings](#per-installation-settings). None has a default: the Portal refuses to start without one, naming it |
 | env | `PORTAL_TIME_ZONE` | | installation | The IANA time zone every Portal time shows in, labelled with the zone's abbreviation |
 | env | `PORTAL_SEARCHABLE_FIELDS` | | installation | The fields staff search issued credentials by, comma-separated, the first the page's default. They equal the names of the installation's `mosip.certify.indexed-mappings.*` properties, since Certify searches only those; `tests/test_installations.py` fails when they differ |
+| env | `CERTIFY_BASE_URL` | | installation | Certify's API through its nginx on Certify's network (`certify-network`, named `${COMPOSE_PROJECT_NAME}-certify-net`), which the Portal joins: `http://certify-nginx/v1/certify`. The issuer metadata, ledger search, status lists, and the revoke and restore call |
+| env | `CERTIFY_DID_URL` | | installation | Certify's DID document, where the Portal reads the issuer's `did:key` for ledger search: `http://certify-nginx/.well-known/did.json` |
 | mount | `/demo/src/portal` | `src/portal` | shared | Development only |
 | mount | `/demo/scripts` | `scripts` | shared | Development only |
 | mount | `/demo/vc-stack/config` | `vc-stack/config` | shared | Render output (phone-only files) |
@@ -583,6 +583,7 @@ The values in `installations/<name>/`, which every deployment above mounts; each
 | Test fixtures | `smoke.json` | `smoke.json` |
 | The Portal's time zone (`portal.env`, `PORTAL_TIME_ZONE`) | `Asia/Bangkok` | `Asia/Bangkok` |
 | The Portal's searchable fields (`portal.env`, `PORTAL_SEARCHABLE_FIELDS`) | `tokenSub,registrationNo,fullName,academicProgram,tokenClientId` | `tokenSub,teamId,tokenClientId` |
+| The Portal's Certify URLs (`portal.env`, `CERTIFY_BASE_URL`, `CERTIFY_DID_URL`) | `http://certify-nginx/v1/certify`, `http://certify-nginx/.well-known/did.json` | the same |
 
 ## URLs in credentials or fetched by verifiers
 

@@ -14,8 +14,11 @@ from typing import Any
 
 import httpx
 
-CERTIFY_BASE_URL = os.environ.get("CERTIFY_BASE_URL", "http://certify-nginx/v1/certify")
-CERTIFY_DID_URL = os.environ.get("CERTIFY_DID_URL", "http://certify-nginx/.well-known/did.json")
+# Certify's API and its DID document, set in deploy/<installation>/portal.env. No default: the Portal refuses to start
+# without them (required_url).
+URL_SETTINGS = ("CERTIFY_BASE_URL", "CERTIFY_DID_URL")
+CERTIFY_BASE_URL = os.environ.get("CERTIFY_BASE_URL")
+CERTIFY_DID_URL = os.environ.get("CERTIFY_DID_URL")
 
 # The fields staff can search by, comma-separated, set in deploy/<installation>/portal.env. No default. They must
 # equal the names of the Installation's mosip.certify.indexed-mappings.* properties: Certify searches only those.
@@ -38,6 +41,13 @@ def searchable_fields(value: str | None) -> list[str]:
     if not fields:
         raise RuntimeError(f"{FIELDS_SETTING} is not set: set it to the Installation's indexed fields, comma-separated")
     return fields
+
+
+def required_url(setting: str, value: str | None) -> str:
+    """The URL the setting holds. Raises naming the setting when it is not set."""
+    if not value:
+        raise RuntimeError(f"{setting} is not set: set it in the Installation's portal.env")
+    return value
 
 
 def _get(url: str, what: str) -> Any:
