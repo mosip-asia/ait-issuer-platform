@@ -285,7 +285,7 @@ def test_a_search_certify_answers_with_an_error_shows_its_answer_and_not_that_it
     assert _tables(r.text) == {}
 
 
-def test_the_student_page_shows_certifys_error_answer_and_its_own_message() -> None:
+def test_the_student_page_shows_certifys_error_answer() -> None:
     db.reset_db()
     CERTIFY.forget()
     student = TestClient(app)
@@ -309,6 +309,20 @@ def test_the_student_page_keeps_its_own_cant_reach_certify_message() -> None:
         CERTIFY.up()
     assert r.status_code == 200, r.text
     assert r.text.count("Could not reach Certify") == 1, r.text
+
+
+def test_a_certify_that_publishes_no_ldp_vc_configuration_is_named_and_nothing_is_searched() -> None:
+    c = _registrar()
+    published = METADATA["credential_configurations_supported"]
+    METADATA["credential_configurations_supported"] = {"example-sd-jwt": published["example-sd-jwt"]}
+    try:
+        r = c.get("/registrar", params=SEARCH)
+    finally:
+        METADATA["credential_configurations_supported"] = published
+    assert r.status_code == 200
+    assert "publishes no ldp_vc credential configuration" in r.text, r.text
+    assert FakeCertify.searches == []
+    assert "Found nothing" not in r.text
 
 
 def test_issue_dates_render_in_the_configured_zone() -> None:
@@ -472,8 +486,9 @@ def main() -> None:
     test_an_empty_result_says_found_nothing()
     test_an_unreachable_certify_says_so_and_not_found_nothing()
     test_a_search_certify_answers_with_an_error_shows_its_answer_and_not_that_it_cant_be_reached()
-    test_the_student_page_shows_certifys_error_answer_and_its_own_message()
+    test_the_student_page_shows_certifys_error_answer()
     test_the_student_page_keeps_its_own_cant_reach_certify_message()
+    test_a_certify_that_publishes_no_ldp_vc_configuration_is_named_and_nothing_is_searched()
     test_issue_dates_render_in_the_configured_zone()
     test_each_issue_date_carries_its_utc_value_for_sorting_and_the_page_has_a_credential_id_filter()
     test_the_portal_refuses_to_start_without_searchable_fields_naming_the_setting()
