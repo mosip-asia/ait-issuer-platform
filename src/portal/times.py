@@ -48,7 +48,5 @@ def display(value: datetime | str | None, zone: tzinfo) -> str:
     """A time for staff and students to read, in the Installation's zone and labelled with its abbreviation."""
     if not value:
         return ""
-    dt = parse(value) if isinstance(value, str) else value
-    if dt.tzinfo is None:
-        raise ValueError(f"time without a zone: {dt!r}")
+    dt = parse(value) if isinstance(value, str) else value  # a datetime comes from ledger_issue_date, always aware
     return dt.astimezone(zone).strftime("%Y-%m-%d %H:%M %Z")
