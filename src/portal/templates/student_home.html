@@ -15,6 +15,9 @@
 {% if certify_error %}
 <p class="error">Could not reach Certify: {{ certify_error }}</p>
 {% endif %}
+{% if certify_refused %}
+<p class="error">Certify answered with an error, so your transcripts aren't listed. Certify's answer: {{ certify_refused }}</p>
+{% endif %}
 
 {% if action_error %}
 <p class="error">{{ action_error }}</p>

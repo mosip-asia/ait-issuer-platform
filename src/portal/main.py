@@ -87,6 +87,7 @@ def student_home(request: Request):
         return response
 
     certify_error = None
+    certify_refused = None
     degree_views = []
     for degree in fixtures.list_degrees(student):
         degree_id = degree["degreeId"]
@@ -95,6 +96,8 @@ def student_home(request: Request):
             transcripts = req_workflow.list_transcripts(degree["registrationNo"])
         except certify_client.CertifyUnavailableError as exc:
             certify_error = str(exc)
+        except certify_client.CertifyRefusedError as exc:
+            certify_refused = str(exc)
         transcript_request = req_workflow.get_request(student_id, degree_id)
         has_active_vc = any(not t["revoked"] for t in transcripts)
         # Approved and not yet claimed: the one state where there's something left
@@ -124,6 +127,7 @@ def student_home(request: Request):
             "student": student,
             "degree_views": degree_views,
             "certify_error": certify_error,
+            "certify_refused": certify_refused,
             "action_error": request.query_params.get("action_error"),
         },
     )
@@ -205,6 +209,7 @@ def registrar_home(request: Request, field: str = "", value: str = ""):
     value = value.strip()
     search_error = None
     certify_error = None
+    certify_refused = None
     results = None
     if field and field not in SEARCHABLE_FIELDS:
         search_error = f"{field!r} isn't a searchable field. Choose one from the list."
@@ -217,6 +222,9 @@ def registrar_home(request: Request, field: str = "", value: str = ""):
             certify_client.read_states([row for table in results for row in table["rows"]])
         except certify_client.CertifyUnavailableError as exc:
             certify_error = str(exc)
+            results = None
+        except certify_client.CertifyRefusedError as exc:
+            certify_refused = str(exc)
             results = None
 
     return TEMPLATES.TemplateResponse(
@@ -233,6 +241,7 @@ def registrar_home(request: Request, field: str = "", value: str = ""):
             "results": results,
             "search_error": search_error,
             "certify_error": certify_error,
+            "certify_refused": certify_refused,
             "action_error": request.query_params.get("action_error"),
             "notice": request.query_params.get("notice"),
         },

@@ -29,7 +29,7 @@ class CertifyUnavailableError(Exception):
 
 
 class CertifyRefusedError(Exception):
-    """Certify answered the status call with an error. The message is Certify's answer."""
+    """Certify answered a ledger search or the status call with an error. The message is Certify's answer."""
 
 
 def searchable_fields(value: str | None) -> list[str]:
@@ -84,9 +84,13 @@ def search(credential_type: str, field: str, value: str) -> list[dict[str, Any]]
             },
             timeout=10.0,
         )
-        resp.raise_for_status()
+    except httpx.HTTPError as exc:
+        raise CertifyUnavailableError(f"ledger search failed: {exc}") from exc
+    if resp.is_error:
+        raise CertifyRefusedError(f"HTTP {resp.status_code}: {resp.text[:300]}")
+    try:
         return resp.json() if resp.content else []  # Certify answers 204 when it finds nothing
-    except (httpx.HTTPError, ValueError) as exc:
+    except ValueError as exc:
         raise CertifyUnavailableError(f"ledger search failed: {exc}") from exc
 
 

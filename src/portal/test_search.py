@@ -41,7 +41,7 @@ os.environ["NO_PROXY"] = "127.0.0.1"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from portal import db  # noqa: E402
+from portal import db, fixtures  # noqa: E402
 from portal.main import app  # noqa: E402
 
 KEY = "z6MkfakeIssuerKey"
@@ -109,6 +109,7 @@ class FakeCertify(BaseHTTPRequestHandler):
     status_list_fetches: list[str] = []
     status_calls: list[dict] = []
     status_answer: tuple[int, object] = (200, {"credentialId": "x"})  # what the status call answers next
+    search_answer: tuple[int, object] | None = None  # an error ledger search answers next, or None to search
 
     def log_message(self, *args: object) -> None:
         pass
@@ -145,6 +146,8 @@ class FakeCertify(BaseHTTPRequestHandler):
         if self.path != "/v1/certify/ledger-search":
             return self._send(404)
         FakeCertify.searches.append(body)
+        if FakeCertify.search_answer is not None:
+            return self._send(*FakeCertify.search_answer)
         wanted = body.get("indexedAttributesEquals") or {}
         if not wanted:
             return self._send(400, {"errors": [{"errorCode": "invalid_search_criteria"}]})
@@ -178,6 +181,7 @@ class Certify:
         FakeCertify.status_list_fetches.clear()
         FakeCertify.status_calls.clear()
         FakeCertify.status_answer = (200, {"credentialId": "x"})
+        FakeCertify.search_answer = None
 
 
 CERTIFY = Certify()
@@ -268,6 +272,29 @@ def test_an_unreachable_certify_says_so_and_not_found_nothing() -> None:
     assert "reach Certify" in r.text, r.text
     assert "Found nothing" not in r.text
     assert _tables(r.text) == {}
+
+
+def test_a_search_certify_answers_with_an_error_shows_its_answer_and_not_that_it_cant_be_reached() -> None:
+    c = _registrar()
+    FakeCertify.search_answer = (500, {"errors": [{"errorCode": "unknown_error_xyz"}]})
+    r = c.get("/registrar", params=SEARCH)
+    assert r.status_code == 200
+    assert "unknown_error_xyz" in r.text and "HTTP 500" in r.text, r.text
+    assert "reach Certify" not in r.text, r.text
+    assert "Found nothing" not in r.text
+    assert _tables(r.text) == {}
+
+
+def test_the_student_page_shows_certifys_error_answer_and_its_own_message() -> None:
+    db.reset_db()
+    CERTIFY.forget()
+    student = TestClient(app)
+    student.post("/student/login", data={"persona_id": fixtures.list_students()[0]["id"]})
+    FakeCertify.search_answer = (500, {"errors": [{"errorCode": "unknown_error_xyz"}]})
+    r = student.get("/student")
+    assert r.status_code == 200, r.text
+    assert "unknown_error_xyz" in r.text, r.text
+    assert "reach Certify" not in r.text, r.text
 
 
 def test_issue_dates_render_in_the_configured_zone() -> None:
@@ -418,6 +445,8 @@ def main() -> None:
     test_a_field_not_in_the_setting_is_refused_and_no_search_is_sent()
     test_an_empty_result_says_found_nothing()
     test_an_unreachable_certify_says_so_and_not_found_nothing()
+    test_a_search_certify_answers_with_an_error_shows_its_answer_and_not_that_it_cant_be_reached()
+    test_the_student_page_shows_certifys_error_answer_and_its_own_message()
     test_issue_dates_render_in_the_configured_zone()
     test_each_issue_date_carries_its_utc_value_for_sorting_and_the_page_has_a_credential_id_filter()
     test_the_portal_refuses_to_start_without_searchable_fields_naming_the_setting()
