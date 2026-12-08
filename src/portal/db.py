@@ -39,6 +39,8 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_requests_student_degree ON requests (student_id, degree_id)"
     )
+    # Revocations no longer wait in the Portal: Certify's status call does them. Drop the old queue's table.
+    conn.execute("DROP TABLE IF EXISTS pending_revocations")
     conn.commit()
     if own:
         conn.close()

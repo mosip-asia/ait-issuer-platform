@@ -365,6 +365,19 @@ def test_student_awaiting_claim_after_revoke_has_no_request_button_and_sees_refu
         req_workflow.list_transcripts = original
 
 
+def test_the_portal_drops_the_old_pending_revocations_table_when_it_starts() -> None:
+    conn = db.connect()
+    conn.execute("CREATE TABLE IF NOT EXISTS pending_revocations (credential_id TEXT PRIMARY KEY, requested_at TEXT)")
+    conn.commit()
+    conn.close()
+    with TestClient(app):  # runs the Portal's startup
+        pass
+    conn = db.connect()
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    conn.close()
+    assert "pending_revocations" not in tables and "requests" in tables, tables
+
+
 def main() -> None:
     test_approve_sets_status_and_claim_panel()
     test_reject_no_claim_panel()
@@ -384,6 +397,7 @@ def main() -> None:
     test_multi_degree_student_gets_jump_nav_and_login_warning()
     test_staff_page_has_no_reissue_and_reissue_route_is_gone()
     test_student_awaiting_claim_after_revoke_has_no_request_button_and_sees_refusal()
+    test_the_portal_drops_the_old_pending_revocations_table_when_it_starts()
     print("portal/test_requests.py: all tests passed")
 
 
