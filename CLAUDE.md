@@ -72,6 +72,10 @@ python3 tests/test_inji_web_vc_readiness.py
 .venv/bin/python tests/test_issue_and_verify.py
 .venv/bin/python tests/test_adapter.py
 .venv/bin/python tests/test_courses.py
+.venv/bin/python src/portal/test_auth.py
+.venv/bin/python src/portal/test_requests.py
+.venv/bin/python src/portal/test_time_zone.py
+.venv/bin/python src/portal/test_search.py
 python3 tests/test_print_check.py
 python3 tests/test_revoke_check.py
 .venv/bin/python src/gateway/tests/test_evaluations.py
