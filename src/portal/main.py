@@ -222,7 +222,7 @@ def registrar_home(request: Request, field: str = "", value: str = ""):
                 {"name": c["name"], "rows": certify_client.search(c["type"], field, value)}
                 for c in certify_client.credential_configurations()
             ]
-            certify_client.read_states([row for table in results for row in table["rows"]])
+            certify_client.fill_row_states([row for table in results for row in table["rows"]])
         except certify_client.CertifyUnavailableError as exc:
             certify_error = str(exc)
             results = None

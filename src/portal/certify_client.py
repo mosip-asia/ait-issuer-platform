@@ -104,7 +104,7 @@ def search(credential_type: str, field: str, value: str) -> list[dict[str, Any]]
         raise CertifyUnavailableError(f"ledger search failed: {exc}") from exc
 
 
-def read_states(rows: list[dict[str, Any]]) -> None:
+def fill_row_states(rows: list[dict[str, Any]]) -> None:
     """Set each row's "state" as Verifiers see it, from the public status lists, fetching each list once."""
     lists: dict[str, str] = {}
     for row in rows:

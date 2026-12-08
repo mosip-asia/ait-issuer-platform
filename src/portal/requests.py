@@ -42,7 +42,7 @@ class RequestWorkflowError(Exception):
 def list_transcripts(registration_no: str) -> list[dict[str, Any]]:
     """Every transcript Certify issued for this registration number, newest first, each marked revoked or not."""
     rows = certify_client.search(TRANSCRIPT_TYPE, TRANSCRIPT_FIELD, registration_no)
-    certify_client.read_states(rows)
+    certify_client.fill_row_states(rows)
     for row in rows:
         row["revoked"] = row["state"] == certify_client.REVOKED
     rows.sort(key=lambda r: r.get("issueDate", ""), reverse=True)
