@@ -1,6 +1,6 @@
 # Issuer platform v0.1 — configuration contract to infra
 
-Status: draft of 2026-10-21, regrouped by deployment 2026-10-30, for the handover due 2026-11-20. Terms follow [`CONTEXT.md`](../../../CONTEXT.md). This is the deployment configuration of [`contracts.md`](contracts.md) section 6. It describes both installations; their values are the directories [`installations/ait/`](../../../installations/ait/README.md) and [`installations/hackathon/`](../../../installations/hackathon/README.md), and everything else it names lives in `vc-stack/`. Any later change to this page or to either directory goes to the infra team before it is applied.
+Status: draft of 2026-10-21, regrouped by deployment 2026-10-30, for the handover due 2026-11-20. Terms follow [`CONTEXT.md`](../../../CONTEXT.md). This is the deployment configuration of [`contracts.md`](contracts.md) section 6. It describes both installations; their values are the directories [`deploy/ait/`](../../../deploy/ait/README.md) and [`deploy/hackathon/`](../../../deploy/hackathon/README.md), and everything else it names lives in `vc-stack/`. Any later change to this page or to either directory goes to the infra team before it is applied.
 
 Not yet handed to the infra team (record the date here when it happens, YYYY-MM-DD), with both `installations/<name>/` directories.
 
@@ -195,6 +195,18 @@ One pod per Certify instance, because two things live in the pod. The cache: wit
 
 A second Certify instance (another token issuer or data-provider plugin) is a second `certify` and `certify-nginx` pair with its own properties file; this chain runs one instance per installation.
 
+### Status-list job
+
+Certify publishes revokes and restores to Verifiers in a scheduled job, not when the status call is made ([VC revocation](../../concepts/vc-revocation.md)). Its settings are Certify properties. Neither `deploy/base/certify-default.properties` nor any Installation's `deploy/<name>/certify/certify-installation.properties` sets them, so Certify 0.14.0's defaults apply.
+
+| Property | Default | What it does |
+|---|---|---|
+| `mosip.certify.batch.status-list-update.cron-expression` | `0 0/1 * * * *` | When the job runs (Spring cron, seconds first): every minute at second 0. A revoke or restore reaches Verifiers 0 to 60 seconds after it is sent |
+| `mosip.certify.batch.status-list-update.lock-at-least-for` | `50s` | How long the job's ShedLock lock stays held from the start of a run, however short the run. A run scheduled while it is held is skipped |
+| `mosip.certify.batch.status-list-update.lock-at-most-for` | `50m` | How long the lock stays held at most, for a run that never finishes |
+
+A faster schedule needs both the cron expression and `lock-at-least-for` changed: with the default lock, a run scheduled less than 50 seconds after the previous one starts is skipped.
+
 ### Fixtures to replace
 
 Every committed value below is a local or CI fixture; a deployment replaces each one.
@@ -385,7 +397,7 @@ Everything the demo needs besides the Issuer, Verify and the Adapter: the stand-
 
 **Needs from the other deployments:**
 
-- **The Issuer's services**, by name on the shared Docker network: `certify-nginx` (the Portal's ledger-search, status-list and revoke calls; Mimoto's metadata fetch; `public-gateway`'s `/.well-known/` route), `certify` (`public-gateway`'s `/v1/certify/` route), `vdr` (`/contexts/`) and, from Verify, `verify-service` (`/v1/verify/`). `public-gateway` starts only after those exist.
+- **The Issuer's services**, by name on the shared Docker network: `certify-nginx` (the Portal's ledger-search, status-list, revoke and restore calls; Mimoto's metadata fetch; `public-gateway`'s `/.well-known/` route), `certify` (`public-gateway`'s `/v1/certify/` route), `vdr` (`/contexts/`) and, from Verify, `verify-service` (`/v1/verify/`). `public-gateway` starts only after those exist.
 - **The Authorization Server**: `authorization-server.env`, the same five settings the Issuer reads, so Demo holds the same values (the stand-in's by default).
 - **URLs**: `CERTIFY_PUBLIC_BASE_URL`, read by the issuer-list render, and `INJI_VERIFY_URL`, the Verify UI's public URL, for the Portal's links.
 - **The Gateway token**: not needed.
@@ -510,11 +522,11 @@ Two servers. Port 80 is the ingress of transcript-demo: it routes `/contexts/` t
 
 ### `demo-app`
 
-The Portal. Its image already contains `src/portal/`; the source mounts and uvicorn's `--reload` are for local development, and the `vc-stack/config` and `installations` mounts let `run-demo.sh` render the issuer lists in this container. A deployment needs only `.demo-state` persistent.
+The Portal. Its image already contains `src/portal/`; the source mounts and uvicorn's `--reload` are for local development, and the `vc-stack/config` and `installations` mounts let `run-demo.sh` render the issuer lists in this container. Nothing it keeps is persistent: the request database is a file inside the container, lost when the container is recreated.
 
 | Kind | Name | Source | Scope | Notes |
 |---|---|---|---|---|
-| env | `AIT_DEMO_DB` | | shared | `/demo/.demo-state/demo_requests.db`, the request database (SQLite) |
+| env | `AIT_DEMO_DB` | | shared | Not set: the request database (SQLite) is the Portal's default, `/app/demo_requests.db` inside the container |
 | env | `INJI_WEB_URL` | | environment | Student deep links (test harness) |
 | env | `INJI_VERIFY_URL` | | environment | Links to the Verify UI |
 | env | `CERTIFY_PUBLIC_BASE_URL` | | environment | Read only by the issuer-list render |
@@ -525,9 +537,13 @@ The Portal. Its image already contains `src/portal/`; the source mounts and uvic
 | env | `AUTH_SERVER_TOKEN_ENDPOINT` | | environment | The issuer-list render, and the smoke's token request (`vc-stack/issue_and_verify.py` runs in this image) |
 | env | `AUTH_SERVER_PUBLIC_URL` | | environment | The sign-out link, and the issuer-list render (phone metadata) |
 | env | `AUTH_SERVER_WALLET_CLIENT_ID` | | environment | The sign-out link, and the issuer-list render |
+| env_file | `deploy/<name>/portal.env` | | installation | The Portal's own settings, the four below; values in [Per-installation settings](#per-installation-settings). None has a default: the Portal refuses to start without one, naming it |
+| env | `PORTAL_TIME_ZONE` | | installation | The IANA time zone every Portal time shows in, labelled with the zone's abbreviation |
+| env | `PORTAL_SEARCHABLE_FIELDS` | | installation | The fields staff search issued credentials by, comma-separated, the first the page's default. They equal the names of the installation's `mosip.certify.indexed-mappings.*` properties, since Certify searches only those; `tests/test_installations.py` fails when they differ |
+| env | `CERTIFY_BASE_URL` | | installation | Certify's API through its nginx on Certify's network (`certify-network`, named `${COMPOSE_PROJECT_NAME}-certify-net`), which the Portal joins: `http://certify-nginx/v1/certify`. The issuer metadata, ledger search, status lists, and the revoke and restore call |
+| env | `CERTIFY_DID_URL` | | installation | Certify's DID document, where the Portal reads the issuer's `did:key` for ledger search: `http://certify-nginx/.well-known/did.json` |
 | mount | `/demo/src/portal` | `src/portal` | shared | Development only |
 | mount | `/demo/scripts` | `scripts` | shared | Development only |
-| mount | `/demo/.demo-state` | `.demo-state` | shared | The request database; persistent |
 | mount | `/demo/vc-stack/config` | `vc-stack/config` | shared | Render output (phone-only files) |
 | mount | `/demo/deploy` | `deploy` | shared | Render output (`mimoto-issuers-config.json`) |
 | port | `4100:4100` | | shared | Public: the Portal |
@@ -565,6 +581,9 @@ The values in `installations/<name>/`, which every deployment above mounts; each
 | Wallet client; test-only client | `wallet-demo`; `smoke` | `wallet-demo`; `smoke` |
 | Mimoto issuer template (local only) | `mimoto-issuers-config.json.template` (issuer id `AITUniversity`) and `public-gateway-mobile.conf.template` | `mimoto-issuers-config.json.template` (issuer id `AITHackathon`) |
 | Test fixtures | `smoke.json` | `smoke.json` |
+| The Portal's time zone (`portal.env`, `PORTAL_TIME_ZONE`) | `Asia/Bangkok` | `Asia/Bangkok` |
+| The Portal's searchable fields (`portal.env`, `PORTAL_SEARCHABLE_FIELDS`) | `tokenSub,registrationNo,fullName,academicProgram,tokenClientId` | `tokenSub,teamId,tokenClientId` |
+| The Portal's Certify URLs (`portal.env`, `CERTIFY_BASE_URL`, `CERTIFY_DID_URL`) | `http://certify-nginx/v1/certify`, `http://certify-nginx/.well-known/did.json` | the same |
 
 ## URLs in credentials or fetched by verifiers
 

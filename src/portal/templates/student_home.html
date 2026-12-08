@@ -15,6 +15,9 @@
 {% if certify_error %}
 <p class="error">Could not reach Certify: {{ certify_error }}</p>
 {% endif %}
+{% if certify_refused %}
+<p class="error">Certify answered with an error, so your transcripts aren't listed. Certify's answer: {{ certify_refused }}</p>
+{% endif %}
 
 {% if action_error %}
 <p class="error">{{ action_error }}</p>
@@ -56,7 +59,7 @@
     {% else %}
     <span class="badge badge-rejected">{{ icon('x-circle', 13) }} Rejected</span>
     {% endif %}
-    <span class="subtitle">Requested {{ transcript_request.created_at|bkk }}</span>
+    <span class="subtitle">Requested {{ transcript_request.created_at|local_time }}</span>
   </div>
   {% if transcript_request.status == 'rejected' %}
   <p style="margin-top:1rem;">You may submit a new request after a rejection.</p>
@@ -81,13 +84,13 @@
       <tbody>
         {% for r in view.request_history %}
         <tr>
-          <td>{{ r.created_at|bkk }}</td>
+          <td>{{ r.created_at|local_time }}</td>
           <td>
             {% if r.status == 'pending' %}<span class="badge badge-pending">{{ icon('clock', 13) }} Pending</span>
             {% elif r.status == 'approved' %}<span class="badge badge-approved">{{ icon('check-circle', 13) }} Approved</span>
             {% else %}<span class="badge badge-rejected">{{ icon('x-circle', 13) }} Rejected</span>{% endif %}
           </td>
-          <td>{{ r.decided_at|bkk if r.decided_at else "-" }}</td>
+          <td>{{ r.decided_at|local_time if r.decided_at else "-" }}</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -144,7 +147,7 @@
       {% for vc in transcripts %}
       <tr>
         <td><code class="credential-id">{{ vc.credentialId.split('/')[-1] }}</code></td>
-        <td>{{ vc.issueDate|bkk }}</td>
+        <td>{{ vc.issueDate|ledger_time|local_time }}</td>
         <td>
           {% if vc.revoked %}
           <span class="badge badge-rejected">{{ icon('x-circle', 13) }} Revoked</span>

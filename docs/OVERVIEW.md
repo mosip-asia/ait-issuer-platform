@@ -40,7 +40,8 @@ This repository houses the **Institutional Verifiable Credential Platform (Issue
 - [How to add a Verifiable Credential](./guides/how-to-add-vc.md): Step-by-step developer tutorial for adding new credentials to Certify.
 - [Credential templates in VC Lab](./guides/vc-lab-templates.md): How a SIS field reaches the printed page (mapping, `#claimValue`), the four files VC Lab takes, and its PDF and quick view.
 - [Print from the Wallet on the local stack](./guides/print-from-the-wallet.md): Start `ait-mimoto` beside the local stack, run the print check (course grid from `courses`), swap a template, place a Background, print a VC Lab Package and compare it with VC Lab's preview, and see what running it on dev takes (VC Lab and its renderer included).
-- [VC revocation](./concepts/vc-revocation.md): Bitstring Status List v1.0, revocation batches, and status verification.
+- [Search, revoke and restore from the Admin Portal on the local stack](./guides/revoke-from-the-portal.md): Find a transcript's hard copy in the Portal by `tokenSub`, revoke and restore it, run the revoke check (PASS or FAIL, from the Verifier's answer on the hard copy's QR), and see what running the Portal on dev takes (Certify's internal network, the time zone, the searchable fields).
+- [VC revocation](./concepts/vc-revocation.md): What a revoke acts on, how it reaches Verifiers (Certify's minute job, 0 to 60 seconds), and where the record of issues, revokes and restores lives.
 - [Wallet developer URLs](./guides/wallet-developer-urls.md) & [Non-Inji OpenID4VCI wallets](./guides/other-openid4vci-wallets.md): Guidelines for external wallet integration.
 - [Schemas](./schemas/): Master JSON schemas and sample credential payloads.
 
