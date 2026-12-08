@@ -10,9 +10,6 @@
 </div>
 <p class="subtitle">Approve or reject pending requests. Reload the student tab after deciding.</p>
 
-{% if certify_error %}
-<p class="error">Could not reach Certify: {{ certify_error }}</p>
-{% endif %}
 {% if action_error %}
 <p class="error">{{ action_error }}</p>
 {% endif %}
