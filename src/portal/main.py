@@ -24,6 +24,7 @@ TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 TEMPLATES.env.filters["local_time"] = lambda value: times.display(value, ZONE)
 TEMPLATES.env.filters["ledger_time"] = times.ledger_issue_date
 TEMPLATES.env.filters["sort_value"] = times.sort_value
+TEMPLATES.env.globals.update(ACTIVE=certify_client.ACTIVE, REVOKED=certify_client.REVOKED)
 
 app = FastAPI(title="AIT Transcript VC Demo")
 

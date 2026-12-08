@@ -114,17 +114,17 @@
         <td><code class="credential-id">{{ vc.credentialId }}</code></td>
         <td data-sort="{{ vc.issueDate|ledger_time|sort_value }}">{{ vc.issueDate|ledger_time|local_time }}</td>
         <td>
-          {% if vc.state == 'revoked' %}
+          {% if vc.state == REVOKED %}
           <span class="badge badge-rejected">{{ icon('x-circle', 13) }} Revoked</span>
-          {% elif vc.state == 'active' %}
+          {% elif vc.state == ACTIVE %}
           <span class="badge badge-approved">{{ icon('check-circle', 13) }} Active</span>
           {% else %}
           <span class="badge">Not revocable</span>
           {% endif %}
         </td>
         <td class="actions">
-          {% if vc.state in ('active', 'revoked') %}
-          {% set revoking = vc.state == 'active' %}
+          {% if vc.state in (ACTIVE, REVOKED) %}
+          {% set revoking = vc.state == ACTIVE %}
           <form method="post" action="/registrar/credentials/status"
                 onsubmit="return confirm('{{ 'Revoke' if revoking else 'Restore' }} this credential? Verifiers will {{ 'reject' if revoking else 'accept' }} it from the next minute mark.')">
             <input type="hidden" name="credential_id" value="{{ vc.credentialId }}">
