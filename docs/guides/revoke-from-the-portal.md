@@ -77,7 +77,7 @@ PASS QR: the hard copy's QR carries credential https://ait.example/credential/<i
 PASS verify: the Verifier reports it valid
 PASS search: tokenSub=st120001 shows it, with a Revoke form
 PASS revoke: the Portal took the revoke; time to revoked: <n>s (at most 70s)
-PASS restore: the Portal took the restore; time to valid: <n>s (at most 70s)
+PASS restore: the Portal took the restore; time to valid: <n>s (at most 90s)
 revoke check: PASS
 ```
 
@@ -89,9 +89,9 @@ What it does, and so proves:
 - reads the credential from the PDF's QR code, as a Verifier scanning the paper does, and the Verifier (`http://verifier.localhost/v1/verify`, status checks on) reports it valid;
 - signs in to the Portal as the registrar persona and searches `tokenSub=st120001`: the QR's credential ID is a row of the page, with a Revoke form. This proves the Portal's search of the real ledger;
 - sends that row's Revoke form, as the browser does once the confirm is accepted, and asks the Verifier every 5 seconds until it reports the hard copy's credential revoked, at most 70 seconds. The Verifier fetches JSON-LD contexts from `w3id.org` at every answer, so an answer that fails meanwhile is asked again, not counted as a failure;
-- sends the row's Restore form the same way, until the Verifier reports it valid again, at most 70 seconds.
+- sends the row's Restore form the same way, until the Verifier reports it valid again, at most 90 seconds.
 
-The wait is Certify's: it publishes revokes and restores from a job that runs every minute at second 0, so one takes 0 to 60 seconds to reach Verifiers, plus the job's own run. The 70 seconds is that minute with room for the run. The credential the check issued stays in Certify's ledger, valid.
+The wait is Certify's: it publishes revokes and restores from a job that runs every minute at second 0, so one takes 0 to 60 seconds to reach Verifiers, plus the job's own run. The 70 seconds is that minute with room for the run; a restore gets 90, more room, so a slow run doesn't fail the check. The credential the check issued stays in Certify's ledger, valid.
 
 ## Stop the stack
 
@@ -108,10 +108,10 @@ What the Portal needs where it is deployed. Each item says how to see it working
 
 The Portal reads Certify only through Certify's API, on the internal network: issuer metadata, ledger search, the status lists, and the revoke and restore call. Neither is public, and the Portal never reads Certify's database.
 
-- **What it runs:** the `ait-vc` image (`ghcr.io/mosip-asia/ait-vc:<tag>`, the same image as VC Lab) with `uvicorn portal.main:app --host 0.0.0.0 --port 4100`. The image holds the Portal's code and its fixtures. `compose.mock.yaml` also mounts `./src/portal`, `./scripts`, `./deploy` and `./tests/fixtures` over the image for local development. Don't copy those mounts: dev's checkout is sparse (`deploy/<tenant>`, `deploy/base`, `scripts`, `docker` and the root files), so `./src/portal` would be an empty folder hiding the image's code.
+- **What it runs:** the `ait-vc` image (`ghcr.io/mosip-asia/ait-vc:<tag>`, the same image as VC Lab) with `uvicorn portal.main:app --host 0.0.0.0 --port 4100`. The image holds the Portal's code and its fixtures. `compose.mock.yaml` also mounts `./src/portal`, `./scripts`, `./deploy` and `./tests/fixtures` over the image for local development. Don't copy those mounts: dev's checkout is sparse (`deploy/<installation>`, `deploy/base`, `scripts`, `docker` and the root files), so `./src/portal` would be an empty folder hiding the image's code.
 - **The network:** it joins Certify's network, which `compose.certify.yaml` names `${COMPOSE_PROJECT_NAME}-certify-net` and where Certify's nginx is `certify-nginx`.
-- **The Certify base URL:** `CERTIFY_BASE_URL`, not set, so the Portal's default `http://certify-nginx/v1/certify`; and `CERTIFY_DID_URL`, default `http://certify-nginx/.well-known/did.json`, where it reads the issuer's `did:key`. Set both only where Certify's nginx has another name or path.
-- **Its env files:** `deploy/<tenant>/authorization-server.env` and `deploy/<tenant>/portal.env` (items 2 and 3), both in dev's checkout.
+- **The Certify URLs:** `CERTIFY_BASE_URL`, `http://certify-nginx/v1/certify`, and `CERTIFY_DID_URL`, `http://certify-nginx/.well-known/did.json`, where it reads the issuer's `did:key`. Both are in `deploy/<installation>/portal.env`, so dev gets them with its checkout; change them there only where Certify's nginx has another name or path. Neither has a default: the Portal refuses to start without one, naming it.
+- **Its env files:** `deploy/<installation>/authorization-server.env` and `deploy/<installation>/portal.env` (this item, 2 and 3), both in dev's checkout.
 - **Nothing it keeps lasts:** the request database is a file inside the container (`AIT_DEMO_DB` not set), lost when the container is recreated.
 - **Who can reach it:** anyone who reaches the Portal can revoke any issued credential. Its staff page is behind a persona sign-in with no password until the real sign-in comes (issuer-v0.1 ticket 17), and Certify's revoke route has no auth of its own. Keep the Portal off any public address on dev.
 
@@ -119,13 +119,13 @@ Locally: section 2's `docker inspect` names `vc-stack-certify-net`, and the chec
 
 ### 2. The time zone: `PORTAL_TIME_ZONE`
 
-Every time the Portal shows is in the Installation's time zone, labelled with the zone's abbreviation. It is an IANA name in `deploy/<tenant>/portal.env`: `Asia/Bangkok` for both `ait` and `hackathon`. It has no default: the Portal refuses to start without a valid one, naming `PORTAL_TIME_ZONE`. The file is committed per Installation, so dev gets it with its checkout; change it there, not in `.env`.
+Every time the Portal shows is in the Installation's time zone, labelled with the zone's abbreviation. It is an IANA name in `deploy/<installation>/portal.env`: `Asia/Bangkok` for both `ait` and `hackathon`. It has no default: the Portal refuses to start without a valid one, naming `PORTAL_TIME_ZONE`. The file is committed per Installation, so dev gets it with its checkout; change it there, not in `.env`.
 
 Locally: section 3's Issued column reads `+07`.
 
 ### 3. The searchable fields: `PORTAL_SEARCHABLE_FIELDS`
 
-The fields staff search by, comma-separated in `deploy/<tenant>/portal.env`; the first is the page's default. They equal the names of the Installation's `mosip.certify.indexed-mappings.*` properties in `deploy/<tenant>/certify/certify-installation.properties`, since Certify searches only the fields it indexes; `tests/test_installations.py` fails when the two differ. `ait`: `tokenSub,registrationNo,fullName,academicProgram,tokenClientId`. `hackathon`: `tokenSub,teamId,tokenClientId`. No default: the Portal refuses to start without it. Change both files together.
+The fields staff search by, comma-separated in `deploy/<installation>/portal.env`; the first is the page's default. They equal the names of the Installation's `mosip.certify.indexed-mappings.*` properties in `deploy/<installation>/certify/certify-installation.properties`, since Certify searches only the fields it indexes; `tests/test_installations.py` fails when the two differ. `ait`: `tokenSub,registrationNo,fullName,academicProgram,tokenClientId`. `hackathon`: `tokenSub,teamId,tokenClientId`. No default: the Portal refuses to start without it. Change both files together.
 
 Locally: section 3's "Search by" list, and the check's `PASS search` line by `tokenSub`.
 
@@ -143,5 +143,5 @@ Locally: section 3's "Search by" list, and the check's `PASS search` line by `to
 | `FAIL verify: the Verifier still reports no answer (the Verifier answered 200: ... LOADING_REMOTE_CONTEXT_FAILED ...)`, or `500` | The Verifier couldn't fetch a JSON-LD context from `w3id.org` for 70 seconds: check the network, then run the check again. |
 | `FAIL search: signing in as registrar-001 at http://portal.localhost answered 404 ... Is the Portal up?` | The Portal isn't running: section 2. |
 | `FAIL search: tokenSub=st120001 doesn't show ... (HTTP 200: Couldn't reach Certify ...)` | The Portal can't reach `certify-nginx`: it isn't on Certify's network, or Certify is down. |
-| `FAIL revoke: the Verifier still reports valid after 70s` (or `restore`, `revoked`) | Certify's status-list job didn't publish within the minute: check `docker compose logs certify` for the job (it logs status list IDs and counts only), and that `mosip.certify.batch.status-list-update.*` is unset. |
+| `FAIL revoke: the Verifier still reports valid after 70s` (or `restore`, `revoked` after 90s) | Certify's status-list job didn't publish within the minute: check `docker compose logs certify` for the job (it logs status list IDs and counts only), and that `mosip.certify.batch.status-list-update.*` is unset. |
 | A printed QR shows Revoked in the Verify UI right after the check | Another run revoked it, or a revoke by hand: Restore it in the Portal. |

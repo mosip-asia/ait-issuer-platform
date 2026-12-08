@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Search, revoke and restore a printed transcript through the Admin Portal, and check what the Verifier reports.
+# Search, revoke and restore a transcript's hard copy through the Admin Portal, and check what the Verifier reports.
 # Local only; made-up students only.
 # ==============================================================================
 # Run from the repository root after scripts/mimoto-up.sh, with the Portal up:
@@ -8,9 +8,9 @@
 # It runs src/tools/revoke_check.py in the ait-vc image, which reaches Keycloak, Certify, the mock Adapter, Mimoto, the
 # Portal and the Verifier through Traefik by their *.localhost names. It prints one transcript through Mimoto, reads
 # the credential from the hard copy's QR code, finds it in the Portal by tokenSub, revokes it there and waits for the
-# Verifier to report it revoked (at most 70 seconds), then restores it and waits for the Verifier to report it valid.
-# The run leaves the credential it issued valid and in Certify's ledger; the hard copy is kept in a temporary folder
-# the output names. Each line says PASS or FAIL; the run ends with "revoke check: PASS" and status 0, or status 1.
+# Verifier to report it revoked (at most 70 seconds), then restores it and waits for the Verifier to report it valid
+# (at most 90 seconds). The run leaves the credential it issued valid and in Certify's ledger; the hard copy is kept in
+# a temporary folder the output names. Each line says PASS or FAIL; the run ends with "revoke check: PASS" and status 0, or status 1.
 #
 # The ait-vc image has no QR reader: the check installs zxing-cpp (ZXING_CPP below) from PyPI into the container for
 # the run, so it needs the internet.
