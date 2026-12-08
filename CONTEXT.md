@@ -66,6 +66,7 @@ _Avoid_: web wallet (as a deliverable), student catalog, walletless mode
 
 **Issued credential**:
 One credential Certify signed. Every Wallet download is a new one, with its own ID and its own place on the revocation list. Revocation acts on one issued credential.
+_Avoid_: copy, download, VC (when one signed credential is meant)
 
 **Hard copy**:
 The PDF a Wallet prints through the Issuer platform's Mimoto, from the VC Lab template, carrying the issued credential in its QR code and verifiable by the Verifier. Revoking the credential revokes its hard copies.
