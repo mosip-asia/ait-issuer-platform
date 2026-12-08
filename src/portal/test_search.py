@@ -421,6 +421,18 @@ def test_an_unreachable_certify_says_the_change_did_not_happen_and_no_notice() -
     assert "0 to 60 seconds" not in back.text
 
 
+def test_an_action_other_than_revoke_or_restore_is_refused_and_no_status_call_is_sent() -> None:
+    c = _registrar()
+    page = c.get("/registrar", params=SEARCH).text
+    fields = {**_action_form(page, "bbbb2222", "revoke"), "action": "delete"}
+    CERTIFY.forget()
+    r = c.post("/registrar/credentials/status", data=fields, follow_redirects=False)
+    assert FakeCertify.status_calls == [], FakeCertify.status_calls
+    back = c.get(r.headers["location"])
+    assert "didn&#39;t happen" in back.text or "didn't happen" in back.text, back.text
+    assert "0 to 60 seconds" not in back.text
+
+
 def test_the_status_route_needs_a_registrar() -> None:
     db.reset_db()
     CERTIFY.forget()
@@ -456,6 +468,7 @@ def main() -> None:
     test_the_status_call_names_the_credentials_status_list_entry()
     test_a_refused_status_call_shows_certifys_answer_says_nothing_changed_and_no_notice()
     test_an_unreachable_certify_says_the_change_did_not_happen_and_no_notice()
+    test_an_action_other_than_revoke_or_restore_is_refused_and_no_status_call_is_sent()
     test_the_status_route_needs_a_registrar()
     print("portal/test_search.py: all tests passed")
 

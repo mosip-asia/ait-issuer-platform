@@ -263,15 +263,16 @@ def registrar_set_status(
     """Revoke or restore one credential, then return to the search the registrar was on."""
     if not auth.get_registrar_id(request):
         return _redirect("/registrar/login")
-    revoked = action == "revoke"
-    verb = "revoke" if revoked else "restore"
+    if action not in ("revoke", "restore"):
+        outcome = {"action_error": f"{action!r} isn't an action: revoke or restore. The change didn't happen."}
+        return _redirect("/registrar?" + urlencode({"field": field, "value": value, **outcome}))
     try:
-        certify_client.set_status(credential_id, status_list, status_index, status_purpose, revoked)
+        certify_client.set_status(credential_id, status_list, status_index, status_purpose, action == "revoke")
         outcome = {"notice": STATUS_NOTICE}
     except certify_client.CertifyRefusedError as exc:
-        outcome = {"action_error": f"Certify refused to {verb} it: {exc}. The change didn't happen."}
+        outcome = {"action_error": f"Certify refused to {action} it: {exc}. The change didn't happen."}
     except certify_client.CertifyUnavailableError as exc:
-        outcome = {"action_error": f"Couldn't reach Certify to {verb} it: {exc}. The change didn't happen."}
+        outcome = {"action_error": f"Couldn't reach Certify to {action} it: {exc}. The change didn't happen."}
     return _redirect("/registrar?" + urlencode({"field": field, "value": value, **outcome}))
 
 
