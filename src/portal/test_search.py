@@ -399,6 +399,8 @@ def test_revoke_sends_status_true_for_the_chosen_credential_only_and_shows_the_n
     back = c.get(r.headers["location"])  # the redirect carries the same search
     assert [x["indexedAttributesEquals"] for x in FakeCertify.searches] == [{"tokenSub": "st900001"}] * 2
     assert "0 to 60 seconds from now" in back.text, back.text
+    # The notice stays on the page: no toast that fades out or removes itself.
+    assert "toast" not in back.text and "setTimeout" not in back.text, back.text
     assert "happen" not in back.text
     assert "aaaa1111" in back.text  # the student's other credentials are still listed, untouched
 

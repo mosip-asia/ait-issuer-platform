@@ -14,11 +14,9 @@
 <p class="error">{{ action_error }}</p>
 {% endif %}
 {% if notice %}
-<div class="toast" id="notice-toast">{{ icon('clock', 14) }} {{ notice }}</div>
+<p class="notice">{{ icon('clock', 14) }} {{ notice }}</p>
 <script>
   (function () {
-    var toast = document.getElementById('notice-toast');
-    setTimeout(function () { toast.remove(); }, 5000);
     if (window.history && history.replaceState) {
       var url = new URL(window.location.href);
       url.searchParams.delete('notice');
