@@ -222,7 +222,7 @@ def _api_search(field: str, value: str) -> dict:
     configuration gets a table, empty or not. Certify doesn't page."""
     configurations = certify_client.credential_configurations()
     rows = [row for c in configurations for row in credentials.search_rows(c, field, value)]
-    return {"results": credentials.tables(rows, [c["name"] for c in configurations]), "rows": rows, "exact": True}
+    return {"results": credentials.tables(rows, [c["name"] for c in configurations]), "rows": rows}
 
 
 def _signed_out(request: Request) -> RedirectResponse | None:
@@ -282,8 +282,10 @@ def _registrar_page(request: Request, page: SearchPage, field: str, value: str, 
         return signed_out
     students = fixtures.list_students()
     value = value.strip()
+    api_source = page is SearchPage.API  # the revert to Certify's API sets it on both pages
     context = {
         "search_page": page.value,
+        "api_source": api_source,
         "student_by_id": {s["id"]: s for s in students},
         "degree_by_id": {(s["id"], d["degreeId"]): d for s in students for d in fixtures.list_degrees(s)},
         "pending": req_workflow.list_pending(),
@@ -297,7 +299,6 @@ def _registrar_page(request: Request, page: SearchPage, field: str, value: str, 
         "older": None,
         "newer": None,
         "cursor": None,  # the page the registrar is on, which revoke and restore return to
-        "exact": False,
         "search_error": None,
         "ledger_error": False,
         "certify_error": None,
@@ -312,10 +313,8 @@ def _registrar_page(request: Request, page: SearchPage, field: str, value: str, 
     if field and field not in SEARCHABLE_FIELDS:
         context["search_error"] = f"{field!r} isn't a searchable field. Choose one from the list."
     elif context["search_error"] is None and field and value:
-        if page is SearchPage.API:
-            context.update(_read_credentials(lambda: _api_search(field, value)))
-        else:
-            context.update(_read_credentials(lambda: _ledger_search(field, value, cursor)))
+        context.update(_read_credentials((lambda: _api_search(field, value)) if api_source
+                                         else (lambda: _ledger_search(field, value, cursor))))
     return TEMPLATES.TemplateResponse(request, "registrar_home.html", context,
                                       status_code=400 if context["search_error"] else 200)
 

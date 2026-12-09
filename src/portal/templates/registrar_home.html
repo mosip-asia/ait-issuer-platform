@@ -77,11 +77,15 @@
     <input type="text" name="value" value="{{ value }}" required>
     <button type="submit" class="btn btn-small">Search</button>
   </form>
-  {% if exact %}
-  <p class="subtitle">The search matches the exact value: no partial or case-insensitive matches.</p>
+  {# What differs between the sources, said once: the ledger table, or Certify's API on the dormant page. #}
+  {% if api_source %}
+  {% set rule, matching = "The search matches the exact value: no partial or case-insensitive matches.", "equal to" %}
+  {% set no_tables %}<p class="error">Certify publishes no ldp_vc credential configuration, so there is nothing to search.</p>{% endset %}
   {% else %}
-  <p class="subtitle">The search finds the value anywhere in the field, in any case.</p>
+  {% set rule, matching = "The search finds the value anywhere in the field, in any case.", "containing" %}
+  {% set no_tables %}<p class="subtitle">Found nothing: no credential has {{ field }} containing "{{ value }}".</p>{% endset %}
   {% endif %}
+  <p class="subtitle">{{ rule }}</p>
   {% if search_error %}
   <p class="error">{{ search_error }}</p>
   {% endif %}
@@ -94,10 +98,8 @@
   {% if ledger_error %}
   <p class="error">The credential list can't be read right now, so nothing was searched. This doesn't mean the student has no credentials. Try again in a minute.</p>
   {% endif %}
-  {% if exact and results == [] %}
-  <p class="error">Certify publishes no ldp_vc credential configuration, so there is nothing to search.</p>
-  {% elif results is not none and not exact and not rows %}
-  <p class="subtitle">Found nothing: no credential has {{ field }} containing "{{ value }}".</p>
+  {% if results == [] %}
+  {{ no_tables }}
   {% elif results %}
   <p class="filter"><label>Filter this page by credential ID
     <input type="text" id="credential-filter" autocomplete="off" placeholder="part of a credential ID"></label></p>
@@ -151,7 +153,7 @@
     </tbody>
   </table>
   {% else %}
-  <p class="subtitle">Found nothing: no {{ table.name }} has {{ field }} equal to "{{ value }}".</p>
+  <p class="subtitle">Found nothing: no {{ table.name }} has {{ field }} {{ matching }} "{{ value }}".</p>
   {% endif %}
   {% endfor %}
   {% if older or newer %}
