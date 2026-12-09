@@ -206,11 +206,18 @@ def registrar_login_post(
     return response
 
 
+def _read_ledger(cursor: ledger.Cursor | None, **match: str | None) -> tuple[list[dict[str, str]], ledger.Page]:
+    """Certify's configurations, and one page of the ledger table with each row named by its configuration. match is
+    read_page's field and value, or its credential_id."""
+    configurations = certify_client.credential_configurations()
+    return configurations, ledger.read_page(LEDGER_DATABASE, {c["type"]: c["name"] for c in configurations}, cursor,
+                                            **match)
+
+
 def _ledger_search(field: str, value: str, cursor: ledger.Cursor | None) -> dict:
     """The staff search: one page of the ledger table's rows whose field contains the value in any case, newest first,
     grouped into one table per configuration that has rows on the page, in the order Certify publishes them."""
-    configurations = certify_client.credential_configurations()
-    page = ledger.read_page(LEDGER_DATABASE, {c["type"]: c["name"] for c in configurations}, cursor, field, value)
+    configurations, page = _read_ledger(cursor, field=field, value=value)
     shown = {row.configuration for row in page.rows}
     names = [c["name"] for c in configurations if c["name"] in shown]
     return {"results": credentials.tables(page.rows, names), "rows": page.rows, "older": page.older,
@@ -259,20 +266,24 @@ def _with_cursor(query: dict[str, str], cursor: ledger.Cursor | None) -> dict[st
 TEMPLATES.env.filters["with_cursor"] = _with_cursor
 
 
-def _read_credentials(read: Callable[[], dict]) -> dict:
-    """What a read of issued credentials adds to a page: its rows and their states as Verifiers see them, or the error
-    that stopped it."""
+def _credentials(read: Callable[[], dict] | None) -> dict:
+    """What issued credentials add to a page: no rows when there is no read (None), else the read's rows and their
+    states as Verifiers see them, or the error that stopped it."""
+    shown = {"rows": [], "states": {}, "older": None, "newer": None, "ledger_error": False, "certify_error": None,
+             "certify_refused": None}
+    if read is None:
+        return shown
     try:
         found = read()
-        return {**found, "states": certify_client.states_by_entry(row.status for row in found["rows"])}
+        return {**shown, **found, "states": certify_client.states_by_entry(row.status for row in found["rows"])}
     except certify_client.CertifyUnavailableError as exc:
-        return {"certify_error": str(exc)}
+        return {**shown, "certify_error": str(exc)}
     except certify_client.CertifyRefusedError as exc:
-        return {"certify_refused": str(exc)}
+        return {**shown, "certify_refused": str(exc)}
     except ledger.LedgerUnavailableError as exc:
         # Staff see only the fixed message: the driver's text names the database host and role.
         LOG.warning("The ledger table can't be read: %s", exc)
-        return {"ledger_error": True}
+        return {**shown, "ledger_error": True}
 
 
 def _registrar_page(request: Request, page: SearchPage, field: str, value: str, older: str = "", newer: str = ""):
@@ -283,6 +294,15 @@ def _registrar_page(request: Request, page: SearchPage, field: str, value: str, 
     students = fixtures.list_students()
     value = value.strip()
     api_source = page is SearchPage.API  # the revert to Certify's API sets it on both pages
+    try:
+        cursor, search_error = _cursor(older, newer), None
+    except ValueError:
+        cursor, search_error = None, "That page link is broken. Search again."
+    if field and field not in SEARCHABLE_FIELDS:
+        search_error = f"{field!r} isn't a searchable field. Choose one from the list."
+    read = None
+    if search_error is None and field and value:
+        read = (lambda: _api_search(field, value)) if api_source else (lambda: _ledger_search(field, value, cursor))
     context = {
         "search_page": page.value,
         "api_source": api_source,
@@ -294,29 +314,13 @@ def _registrar_page(request: Request, page: SearchPage, field: str, value: str, 
         "field": field or SEARCHABLE_FIELDS[0],
         "value": value,
         "results": None,
-        "rows": [],
-        "states": {},
-        "older": None,
-        "newer": None,
-        "cursor": None,  # the page the registrar is on, which revoke and restore return to
-        "search_error": None,
-        "ledger_error": False,
-        "certify_error": None,
-        "certify_refused": None,
+        "cursor": cursor,  # the page the registrar is on, which revoke and restore return to
+        "search_error": search_error,
         "action_error": request.query_params.get("action_error"),
         "notice": request.query_params.get("notice"),
+        **_credentials(read),
     }
-    try:
-        context["cursor"] = cursor = _cursor(older, newer)
-    except ValueError:
-        context["search_error"] = "That page link is broken. Search again."
-    if field and field not in SEARCHABLE_FIELDS:
-        context["search_error"] = f"{field!r} isn't a searchable field. Choose one from the list."
-    elif context["search_error"] is None and field and value:
-        context.update(_read_credentials((lambda: _api_search(field, value)) if api_source
-                                         else (lambda: _ledger_search(field, value, cursor))))
-    return TEMPLATES.TemplateResponse(request, "registrar_home.html", context,
-                                      status_code=400 if context["search_error"] else 200)
+    return TEMPLATES.TemplateResponse(request, "registrar_home.html", context, status_code=400 if search_error else 200)
 
 
 @app.get("/registrar", response_model=None)
@@ -331,26 +335,19 @@ def registrar_credentials(request: Request, credential_id: str = "", older: str 
     if signed_out := _signed_out(request):
         return signed_out
     credential_id = credential_id.strip()
-    context = {"searchable_fields": SEARCHABLE_FIELDS, "credential_id": credential_id, "rows": [], "states": {},
-               "older": None, "newer": None, "page_error": None, "ledger_error": False, "certify_error": None,
-               "certify_refused": None}
     try:
-        cursor = _cursor(older, newer)
+        cursor, page_error = _cursor(older, newer), None
     except ValueError:
-        context["page_error"] = "That page link is broken. Start from the first page."
-    else:
-        def read() -> dict:
-            configurations = certify_client.credential_configurations()
-            page = ledger.read_page(LEDGER_DATABASE, {c["type"]: c["name"] for c in configurations}, cursor,
-                                    credential_id=credential_id or None)
-            return {"rows": page.rows, "older": page.older, "newer": page.newer}
+        cursor, page_error = None, "That page link is broken. Start from the first page."
 
-        context.update(_read_credentials(read))
+    def read() -> dict:
+        _, page = _read_ledger(cursor, credential_id=credential_id or None)
+        return {"rows": page.rows, "older": page.older, "newer": page.newer}
+
+    context = {"searchable_fields": SEARCHABLE_FIELDS, "credential_id": credential_id, "page_error": page_error,
+               **_credentials(None if page_error else read)}
     return TEMPLATES.TemplateResponse(request, "registrar_credentials.html", context,
-                                      status_code=400 if context["page_error"] else 200)
-
-
-# PR 30's staff search through Certify's API, kept for the revert: no page links here. To switch back, the /registrar
+                                      status_code=400 if page_error else 200)
 # page searches through _api_search too; docs/project/issuer-v0.1/configuration-contract.md, "Reverting to Certify's
 # API", lists every step.
 @app.get("/registrar/api-search", response_model=None)

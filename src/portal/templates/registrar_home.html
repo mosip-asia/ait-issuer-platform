@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import journey_diagram, icon, registrar_nav, sortable_tables, state_badge %}
+{% from "_macros.html" import journey_diagram, icon, pager, read_errors, registrar_nav, sortable_tables, state_badge %}
 {% block title %}Registrar | AIT Transcript Demo{% endblock %}
 {% block content %}
 <p class="portal-tag">Registrar portal</p>
@@ -89,15 +89,7 @@
   {% if search_error %}
   <p class="error">{{ search_error }}</p>
   {% endif %}
-  {% if certify_error %}
-  <p class="error">Couldn't reach Certify, so nothing was searched. This doesn't mean the student has no credentials. Try again in a minute. ({{ certify_error }})</p>
-  {% endif %}
-  {% if certify_refused %}
-  <p class="error">Certify answered the search with an error, so nothing is listed. This doesn't mean the student has no credentials. Certify's answer: {{ certify_refused }}</p>
-  {% endif %}
-  {% if ledger_error %}
-  <p class="error">The credential list can't be read right now, so nothing was searched. This doesn't mean the student has no credentials. Try again in a minute.</p>
-  {% endif %}
+  {{ read_errors(certify_error, certify_refused, ledger_error, "nothing was searched", "the student has no credentials") }}
   {% if results == [] %}
   {{ no_tables }}
   {% elif results %}
@@ -156,12 +148,7 @@
   <p class="subtitle">Found nothing: no {{ table.name }} has {{ field }} {{ matching }} "{{ value }}".</p>
   {% endif %}
   {% endfor %}
-  {% if older or newer %}
-  <p class="pager">
-    {% if newer %}<a href="/registrar?{{ {'field': field, 'value': value}|with_cursor(newer)|urlencode }}">Newer</a>{% endif %}
-    {% if older %}<a href="/registrar?{{ {'field': field, 'value': value}|with_cursor(older)|urlencode }}">Older</a>{% endif %}
-  </p>
-  {% endif %}
+  {{ pager(search_page, {'field': field, 'value': value}, older, newer) }}
   {{ sortable_tables() }}
   <script>
     // Filtering works on the rows already on the page: nothing goes back to the server.

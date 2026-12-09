@@ -88,3 +88,26 @@
   {% endfor %}
 </nav>
 {% endmacro %}
+
+{# Why a read of issued credentials shows nothing: stopped says what didn't happen, not_meaning what that isn't. #}
+{% macro read_errors(certify_error, certify_refused, ledger_error, stopped, not_meaning) %}
+{% if certify_error %}
+<p class="error">Couldn't reach Certify, so {{ stopped }}. This doesn't mean {{ not_meaning }}. Try again in a minute. ({{ certify_error }})</p>
+{% endif %}
+{% if certify_refused %}
+<p class="error">Certify answered with an error, so nothing is listed. This doesn't mean {{ not_meaning }}. Certify's answer: {{ certify_refused }}</p>
+{% endif %}
+{% if ledger_error %}
+<p class="error">The credential list can't be read right now, so {{ stopped }}. This doesn't mean {{ not_meaning }}. Try again in a minute.</p>
+{% endif %}
+{% endmacro %}
+
+{# The Newer and Older links of a paged list: the page's route and query, and the cursors either side. #}
+{% macro pager(route, query, older, newer) %}
+{% if older or newer %}
+<p class="pager">
+  {% if newer %}<a href="{{ route }}?{{ query|with_cursor(newer)|urlencode }}">Newer</a>{% endif %}
+  {% if older %}<a href="{{ route }}?{{ query|with_cursor(older)|urlencode }}">Older</a>{% endif %}
+</p>
+{% endif %}
+{% endmacro %}
