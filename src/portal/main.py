@@ -220,8 +220,8 @@ def _ledger_search(field: str, value: str, cursor: ledger.Cursor | None) -> dict
     configurations, page = _read_ledger(cursor, field=field, value=value)
     shown = {row.configuration for row in page.rows}
     names = [c["name"] for c in configurations if c["name"] in shown]
-    return {"results": credentials.tables(page.rows, names), "rows": page.rows, "older": page.older,
-            "newer": page.newer}
+    return {"results": credentials.tables(page.rows, names, SEARCHABLE_FIELDS), "rows": page.rows,
+            "older": page.older, "newer": page.newer}
 
 
 def _api_search(field: str, value: str) -> dict:
@@ -229,7 +229,7 @@ def _api_search(field: str, value: str) -> dict:
     configuration gets a table, empty or not. Certify doesn't page."""
     configurations = certify_client.credential_configurations()
     rows = [row for c in configurations for row in credentials.search_rows(c, field, value)]
-    return {"results": credentials.tables(rows, [c["name"] for c in configurations]), "rows": rows}
+    return {"results": credentials.tables(rows, [c["name"] for c in configurations], SEARCHABLE_FIELDS), "rows": rows}
 
 
 def _signed_out(request: Request) -> RedirectResponse | None:

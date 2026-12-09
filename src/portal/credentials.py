@@ -34,10 +34,10 @@ class CredentialRow:
     indexed: dict[str, str] = field(default_factory=dict)  # indexed key to its text; the API source has none
 
 
-def tables(rows: list[CredentialRow], configurations: list[str]) -> list[dict]:
+def tables(rows: list[CredentialRow], configurations: list[str], searchable: list[str]) -> list[dict]:
     """The rows as one table per configuration, in the configurations' order, each with its columns: the indexed keys
-    its rows carry, sorted. A configuration with no rows gets an empty table. A configuration not in the list follows,
-    in the order its rows came."""
+    its rows carry, the searchable fields first in the setting's order, then the others by name. A configuration with no
+    rows gets an empty table. A configuration not in the list follows, in the order its rows came."""
     names = list(configurations)
     for row in rows:
         if row.configuration not in names:
@@ -45,7 +45,8 @@ def tables(rows: list[CredentialRow], configurations: list[str]) -> list[dict]:
     grouped = []
     for name in names:
         table_rows = [row for row in rows if row.configuration == name]
-        columns = sorted({key for row in table_rows for key in row.indexed})
+        carried = {key for row in table_rows for key in row.indexed}
+        columns = [k for k in searchable if k in carried] + sorted(carried - set(searchable))
         grouped.append({"name": name, "columns": columns, "rows": table_rows})
     return grouped
 

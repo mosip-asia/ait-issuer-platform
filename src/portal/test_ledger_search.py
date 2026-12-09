@@ -92,7 +92,7 @@ def test_a_row_of_another_issuer_id_is_found() -> None:
     assert ids(_search(registrar(), "st900001").text) == ["other-issuer"]
 
 
-def test_each_configurations_columns_are_the_indexed_keys_its_rows_carry_with_lists_joined() -> None:
+def test_columns_are_the_searchable_fields_in_the_settings_order_then_the_other_indexed_keys_by_name() -> None:
     ledger(
         values("t1", TRANSCRIPT, "2026-12-02 00:00:00", {**NARA, "fullName": "Nara Madeup"}, 7),
         values("t2", TRANSCRIPT, "2026-12-01 00:00:00", NARA, 8),
@@ -101,9 +101,9 @@ def test_each_configurations_columns_are_the_indexed_keys_its_rows_carry_with_li
     )
     r = _search(registrar(), "st900001")
     tables = _tables(r.text)
-    assert _headers(tables["AIT Transcript"]) == ["Credential ID", "Issued", "State", "fullName", "registrationNo",
-                                                   "tokenSub"], _headers(tables["AIT Transcript"])
-    assert _headers(tables["Example Badge"]) == ["Credential ID", "Issued", "State", "level", "skills", "tokenSub"]
+    assert _headers(tables["AIT Transcript"]) == ["Credential ID", "Issued", "State", "tokenSub", "registrationNo",
+                                                   "fullName"], _headers(tables["AIT Transcript"])
+    assert _headers(tables["Example Badge"]) == ["Credential ID", "Issued", "State", "tokenSub", "level", "skills"]
     assert "<td>Nara Madeup</td>" in _row_html(r.text, "t1")
     assert "<td></td>" in _row_html(r.text, "t2")  # t2 has no fullName
     assert "<td>Rust, SQL</td>" in _row_html(r.text, "b1") and "<td>3</td>" in _row_html(r.text, "b1")
@@ -288,7 +288,7 @@ def main() -> None:
     test_part_of_a_value_in_any_case_finds_only_the_rows_that_contain_it()
     test_rows_are_newest_first_grouped_per_configuration_with_their_states()
     test_a_row_of_another_issuer_id_is_found()
-    test_each_configurations_columns_are_the_indexed_keys_its_rows_carry_with_lists_joined()
+    test_columns_are_the_searchable_fields_in_the_settings_order_then_the_other_indexed_keys_by_name()
     test_a_value_is_matched_by_the_text_the_page_shows_a_list_joined_and_quotes_as_stored()
     test_backslash_percent_and_underscore_are_matched_literally()
     test_exactly_100_matches_are_one_page()
