@@ -431,7 +431,7 @@ To verify that Inji Certify itself is healthy and operational before connecting 
    bash scripts/smoke-test-certify.sh https://issuer.dpi.ait.ac.th
    ```
    *Validates 4 essential engine checkpoints:*
-   - `[1/4] System Health & Database`: Verifies Spring Boot runtime is UP and PostgreSQL database is connected.
+   - `[1/4] System Health & Database`: Reads `/actuator/health`. This step is soft: it never fails the test. Without a token Certify answers `Full authentication is required` (HTTP 200), not `UP`, and the step only notes that the actuator answers ([section 7.A](#a-where-the-files-are-and-how-long-theyre-kept)).
    - `[2/4] Cryptographic Identity & Public Keys`: Verifies keystore loading, extracts live `did:key`, confirms it matches `CERTIFY_DID` in `.env`, and checks public JWKS.
    - `[3/4] OpenID4VCI Discovery & Registered VCs`: Confirms discovery metadata is served and verifies registered credentials (`ait-student-id`, `ait-transcript`).
    - `[4/4] Status List Revocation Registry`: Confirms W3C Bitstring / StatusList2021 endpoint returns HTTP 200 OK.
@@ -500,7 +500,7 @@ Things to know:
 - **`./scripts/deploy.sh --wipe` deletes the logs.** It runs `docker compose down -v`, which removes this volume along with the database's.
 - **Certify writes the files as `root`** (`user: root` in `compose.certify.yaml`), because the image's own user can't write to a new volume.
 - **Noise shortens the 90 days.** The status-list job logs every minute, every status-list GET logs a line, and every error logs a stack trace of about 15 KB. A burst can push the archives past 1 GB, and then the oldest are deleted before 90 days. The tables keep the record regardless. A day with 100 issues and one restart came to about 8.5 MB uncompressed on the local stack (archives are gzipped), far from the cap. The 100 issues are an assumption, not a measurement.
-- **Don't poll `/actuator/health` without a token.** Certify answers `Full authentication is required` (HTTP 200) and logs a stack trace of about 15 KB each time. One poll a second writes about 4 GB a day, and the cap then deletes the issue lines to make room.
+- **Don't poll `/actuator/health` without a token.** Certify answers `Full authentication is required` (HTTP 200) and logs a stack trace of about 15 KB each time. One poll a second writes about 1.3 GB a day, more than the 1 GB cap, which then deletes the issue lines to make room.
 - **The actuator serves only `health`.** With a log file set, Spring Boot would also serve the file at `/actuator/logfile`, and `/actuator/loggers` could switch the issue lines off. Certify already asked for a token on its actuator, so this is defence in depth. Without a token, health answers `Full authentication is required`, not `UP`.
 - **Retention isn't checked at run time.** Logback reports nothing about its rolling policy, so the 90 days and the 1 GB rest on Spring Boot and Tomcat honouring their settings.
 - **The files hold student data**: names, programmes, registration numbers and usernames. Anyone who can run Docker on the host can read them. With real students, never print them in full, copy them off the host, or show them on screen.
@@ -540,10 +540,12 @@ A revoke or restore writes one line to `access_log.<date>.log`:
 ### C. What each record can and can't say
 
 - **The issue lines record an issue attempted.** Certify writes them, and the ledger row, before it signs the credential, so a failed signing still leaves them. A credential the Wallet received is one whose ledger row exists and whose request didn't end in an error.
-- **The issue lines name the student and the status-list entry, not the credential ID.** One `LedgerUtils` line per indexed value: `tokenSub`, `registrationNo`, `fullName`, `academicProgram` and `tokenClientId` for `ait`; `tokenSub`, `teamId` and `tokenClientId` for `hackathon`. The status list and index lead to the ledger row, which holds the credential ID.
-- **The access log shows when a status call was made, and its HTTP code.** It doesn't show which credential, whether it was a revoke or a restore, or whether Certify accepted it: Certify answers HTTP 200 to most failed calls too. The application log writes nothing for a status call.
-- **Nothing names the staff member who revoked.** Certify's status call takes no user. This waits for the Portal's sign-in (issuer-v0.1 ticket 17).
-- **The full record is Certify's two tables**, `ledger` and `credential_status_transaction`, read by credential ID ([VC revocation, "The record"](../concepts/vc-revocation.md#the-record)).
+- **The issue lines name the student and the status-list entry, not the credential ID.** The status list and index lead to the ledger row, which holds it.
+- **The access log shows when a status call was made, not which credential or whether Certify accepted it.**
+- **Nothing names the staff member who revoked.**
+- **The full record is Certify's two tables**, read by credential ID.
+
+Which record answers which question, and what each can't say, is in [VC revocation, "The record"](../concepts/vc-revocation.md#the-record).
 
 ### D. The check
 
@@ -629,11 +631,11 @@ When something fails:
 What the logs need where Certify is deployed, and how to see each part working locally. How dev keeps, backs up or ships the logs is Jo's to design.
 
 - **Nothing to set.** The settings are in `deploy/base/` and the volume in `compose.certify.yaml`, both in dev's sparse checkout. The first deploy of a commit that has them creates the volume `<COMPOSE_PROJECT_NAME>_certify-logs_<INSTALLATION>`, from dev's own `.env`, and Certify starts writing to it.
-- **The console log is text now, not JSON.** Certify's jar carried kernel-keymanager's `logback.xml`, which logged JSON to the console. `certify-logback.xml` replaces it with Spring Boot's own config, so `docker compose logs certify` shows Spring Boot's text pattern. Anything on dev that parses Certify's console output must read text.
-- **Disk:** up to 1 GB of archives, plus the active `certify.log`, the access logs (about 110 bytes a call, 90 days), and Docker's 250 MB of console log.
-- **`wipe=true` deletes the logs**, since it runs `down -v`. Copy the volume first if its contents must outlive a wipe.
-- **Monitoring must not poll `/actuator/health` without a token**, or each poll writes a 15 KB stack trace and the cap deletes the oldest issue lines early.
-- **Who can read the files:** anyone who can run Docker on dev's host. They hold student data for 90 days.
+- **The console log is text now, not JSON.** Certify's jar carried kernel-keymanager's `logback.xml`, which logged JSON to the console. `certify-logback.xml` replaces it with Spring Boot's own config, so `docker compose logs certify` shows Spring Boot's text pattern. Anything on dev that parses Certify's console output must read text. Locally: `docker compose logs certify` shows text lines.
+- **Disk:** up to 1 GB of archives, plus the active `certify.log`, the access logs (about 110 bytes a call, 90 days), and Docker's 250 MB of console log. Locally: section B's `ls -l` shows the files and their sizes.
+- **`wipe=true` deletes the logs**, since it runs `down -v`. Copy the volume first if its contents must outlive a wipe. Locally: `scripts/deploy.sh` runs `docker compose down -v` under `--wipe`.
+- **Monitoring must not poll `/actuator/health` without a token**, or each poll writes a 15 KB stack trace and the cap deletes the oldest issue lines early. Locally: `curl -s http://issuer.localhost/v1/certify/actuator/health` answers `Full authentication is required`, and `certify.log` grows by a stack trace.
+- **Who can read the files:** anyone who can run Docker on dev's host. They hold student data for 90 days. Locally: section B's commands read them with no credential but Docker.
 - **The check on dev:** run part A from dev's checkout, `./scripts/certify-logs-check.sh`, without `--issue`. It recreates Certify, so Certify is unavailable for about a minute. If dev's ingress doesn't forward `/v1/certify/actuator/`, A 4's health line fails while `logfile` and `loggers` pass; that is the ingress, not the logs.
 
 Locally: part A prints `PASS`, and `docker volume ls` lists `vc-stack_certify-logs_ait`.
