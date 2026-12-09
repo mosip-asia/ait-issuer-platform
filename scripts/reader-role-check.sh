@@ -16,7 +16,8 @@ cd "$ROOT_DIR"
 if [ $# -eq 0 ]; then
   # To the database's name on Certify's network, as the Portal connects: the image trusts its socket and 127.0.0.1
   # without a password, so only this path checks the password.
-  PSQL=(docker compose exec -T database sh -c 'PGPASSWORD="$CERTIFY_DB_PASSWORD" exec psql -h database "$@"' psql)
+  PSQL=(docker compose exec -T -e CHECK_PASSWORD database sh -c 'PGPASSWORD="${CHECK_PASSWORD-$CERTIFY_DB_PASSWORD}" exec psql -h database "$@"'
+    psql)
 else
   if [ -z "${CERTIFY_DB_PASSWORD:-}" ]; then
     echo "CERTIFY_DB_PASSWORD is not set: set it to certify_reader's password" >&2
@@ -27,7 +28,8 @@ else
 fi
 
 as_reader() {
-  "${PSQL[@]}" -X -q -t -A -U certify_reader -d inji_certify -v ON_ERROR_STOP=1 -c "$1" 2>&1
+  # CHECK_PASSWORD, when set, is the password to try instead of certify_reader's own.
+  PGPASSWORD="${CHECK_PASSWORD-${CERTIFY_DB_PASSWORD:-}}" "${PSQL[@]}" -X -q -t -A -U certify_reader -d inji_certify -v ON_ERROR_STOP=1 -c "$1" 2>&1
 }
 
 failed=0
@@ -64,6 +66,15 @@ expect_refused "INSERT into certify.ledger is refused" "permission denied for ta
    VALUES (-1, 'role-check', now(), 'role-check'); ROLLBACK"
 expect_refused "CREATE TEMP TABLE is refused" "permission denied to create temporary tables" \
   "CREATE TEMP TABLE reader_role_check (x int)"
+
+# Only a connection that checks the password can refuse a wrong one: see the note by PSQL above.
+if out="$(CHECK_PASSWORD="${CERTIFY_DB_PASSWORD:-}-wrong" as_reader "SELECT 1")"; then
+  fail "a wrong password is refused" "it connected"
+elif grep -qF "password authentication failed" <<<"$out"; then
+  pass "a wrong password is refused"
+else
+  fail "a wrong password is refused" "$out"
+fi
 
 if [ "$failed" -eq 0 ]; then echo "RESULT PASS"; else echo "RESULT FAIL"; fi
 exit "$failed"

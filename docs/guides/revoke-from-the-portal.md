@@ -143,7 +143,7 @@ The staff search and the "All credentials" page read Certify's `certify.ledger` 
   ./scripts/reader-role-check.sh
   ```
 
-  It connects as `certify_reader` with the password the `database` container got, by the name `database` as the Portal does, and prints five lines and a result. It exits 0 on PASS and 1 on FAIL:
+  It connects as `certify_reader` with the password the `database` container got, by the name `database` as the Portal does, and prints six lines and a result. It exits 0 on PASS and 1 on FAIL:
 
   ```
   PASS current_user is certify_reader
@@ -151,6 +151,7 @@ The staff search and the "All credentials" page read Certify's `certify.ledger` 
   PASS SELECT of certify.credential_config is refused
   PASS INSERT into certify.ledger is refused
   PASS CREATE TEMP TABLE is refused
+  PASS a wrong password is refused
   RESULT PASS
   ```
 

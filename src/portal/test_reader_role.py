@@ -22,6 +22,7 @@ ASSERTIONS = (
     "SELECT of certify.credential_config is refused",
     "INSERT into certify.ledger is refused",
     "CREATE TEMP TABLE is refused",
+    "a wrong password is refused",
 )
 
 
