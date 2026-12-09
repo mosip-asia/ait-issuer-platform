@@ -1,14 +1,18 @@
 """The one row shape the staff pages show an issued credential in, whichever source filled it.
 
 Two sources fill it: Certify's ledger table (portal/ledger.py), which the staff pages read, and Certify's ledger-search
-API (certify_client.search_rows), the dormant route kept for the revert. The templates and the state lookup
-(certify_client.states) use only this shape.
+API (search_rows here), the dormant route kept for the revert. The templates and the state lookup
+(certify_client.states_by_entry) use only this shape.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
+
+from portal import certify_client, times
 
 
 @dataclass(frozen=True)
@@ -44,3 +48,31 @@ def tables(rows: list[CredentialRow], configurations: list[str]) -> list[dict]:
         columns = sorted({key for row in table_rows for key in row.indexed})
         grouped.append({"name": name, "columns": columns, "rows": table_rows})
     return grouped
+
+
+def status_entry(answer: Mapping[str, Any]) -> StatusEntry | None:
+    """A ledger-search answer's status entry, or None when Certify issued it without one."""
+    if answer.get("statusListCredentialUrl") is None or answer.get("statusListIndex") is None:
+        return None
+    return StatusEntry(answer["statusListCredentialUrl"], answer["statusListIndex"], answer["statusPurpose"])
+
+
+def search_rows(configuration: dict[str, str], field: str, value: str) -> list[CredentialRow]:
+    """certify_client.search() for one configuration, in the row shape. Certify's answer carries no indexed values."""
+    return [
+        CredentialRow(
+            configuration=configuration["name"],
+            credential_id=answer["credentialId"],
+            issued=times.ledger_issue_date(answer["issueDate"]),
+            status=status_entry(answer),
+        )
+        for answer in certify_client.search(configuration["type"], field, value)
+    ]
+
+
+def fill_row_states(answers: list[dict[str, Any]]) -> None:
+    """Set each ledger-search answer's "state", for the student side, which reads Certify's answers as they come."""
+    entries = [status_entry(answer) for answer in answers]
+    found = certify_client.states_by_entry(entries)
+    for answer, entry in zip(answers, entries):
+        answer["state"] = found[entry]

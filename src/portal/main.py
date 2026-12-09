@@ -220,7 +220,7 @@ def _api_search(field: str, value: str, older: ledger.PageKey | None, newer: led
     """PR 30's staff search through Certify's ledger-search API: one exact-value search per configuration, so every
     configuration gets a table, empty or not. Certify doesn't page, so the page keys are not used."""
     configurations = certify_client.credential_configurations()
-    rows = [row for c in configurations for row in certify_client.search_rows(c, field, value)]
+    rows = [row for c in configurations for row in credentials.search_rows(c, field, value)]
     return {"results": credentials.tables(rows, [c["name"] for c in configurations]), "rows": rows, "exact": True}
 
 
@@ -249,7 +249,7 @@ def _read_credentials(read: Callable[[], dict]) -> dict:
     that stopped it."""
     try:
         found = read()
-        return {**found, "states": certify_client.states(row.status for row in found["rows"])}
+        return {**found, "states": certify_client.states_by_entry(row.status for row in found["rows"])}
     except certify_client.CertifyUnavailableError as exc:
         return {"certify_error": str(exc)}
     except certify_client.CertifyRefusedError as exc:

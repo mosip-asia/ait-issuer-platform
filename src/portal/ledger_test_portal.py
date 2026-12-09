@@ -22,8 +22,6 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl
 
-from portal import ledger_test_db as pg
-
 
 def _free_port() -> int:
     with socket.socket() as s:
@@ -39,8 +37,12 @@ os.environ["PORTAL_TIME_ZONE"] = "Asia/Tokyo"
 os.environ["PORTAL_SEARCHABLE_FIELDS"] = "tokenSub,registrationNo"
 os.environ["CERTIFY_BASE_URL"] = f"http://127.0.0.1:{PORT}/v1/certify"
 os.environ["CERTIFY_DID_URL"] = f"http://127.0.0.1:{PORT}/.well-known/did.json"
-os.environ.update(pg.reader_settings())
 os.environ["NO_PROXY"] = "127.0.0.1"
+
+# After Certify's settings: the Portal's modules read them when first imported.
+from portal import ledger_test_db as pg  # noqa: E402
+
+os.environ.update(pg.reader_settings())
 
 from fastapi.testclient import TestClient  # noqa: E402
 
