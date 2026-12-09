@@ -106,9 +106,13 @@ def test_a_credential_issued_between_pages_is_neither_repeated_nor_skipped() -> 
 
 def test_a_broken_page_key_is_refused() -> None:
     ledger(*many(3))
-    r = registrar().get(PAGE, params={"older": "not-a-key"})
+    c = registrar()
+    r = c.get(PAGE, params={"older": "not-a-key"})
     assert r.status_code == 400 and "That page link is broken" in r.text, r.text
     assert ids(r.text) == []
+    both = c.get(PAGE, params={"older": "2026-12-01T00:00:02~3", "newer": "2026-12-01T00:00:00~1"})  # one or other
+    assert both.status_code == 400 and "That page link is broken" in both.text, both.text
+    assert ids(both.text) == []
 
 
 def test_the_credential_id_search_covers_the_whole_table_in_any_case() -> None:

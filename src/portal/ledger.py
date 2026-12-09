@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
 
 import psycopg
 
@@ -26,8 +27,6 @@ PAGE_SIZE = 100
 CONNECT_TIMEOUT_S = 5
 STATEMENT_TIMEOUT_MS = 10_000
 UNKNOWN_CONFIGURATION = "Unknown configuration"
-# Where a page starts: the issue date and id of the row just before it, in the direction read.
-PageKey = tuple[datetime, int]
 
 
 def connection_settings(environ: Mapping[str, str]) -> dict[str, str]:
@@ -45,27 +44,26 @@ class LedgerUnavailableError(Exception):
 
 
 @dataclass(frozen=True)
+class Cursor:
+    """Where a page starts: the rows just older, or just newer, than one row (its issue date and id)."""
+
+    direction: Literal["older", "newer"]
+    issued: datetime
+    row_id: int
+
+
+@dataclass(frozen=True)
 class Page:
-    """One page of ledger rows, newest first, with the keys of the pages either side (None: there is none)."""
+    """One page of ledger rows, newest first, with the cursors of the pages either side (None: there is none)."""
 
     rows: list[CredentialRow]
-    older: str | None
-    newer: str | None
+    older: Cursor | None
+    newer: Cursor | None
 
 
 def contains_pattern(value: str) -> str:
     r"""An ILIKE pattern (escape character \) that finds the value anywhere, with its \, % and _ matched literally."""
     return "%" + value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-
-
-def page_key(key: str) -> PageKey:
-    """The issue date and id a page key names. Raises ValueError for anything else."""
-    issued, _, row_id = key.rpartition("~")
-    return datetime.fromisoformat(issued), int(row_id)
-
-
-def _key(issued: datetime, row_id: int) -> str:
-    return f"{issued.isoformat()}~{row_id}"
 
 
 def _scalar_text(value: str) -> str:
@@ -97,13 +95,12 @@ def _row(record: tuple, configurations: Mapping[str, str]) -> CredentialRow:
     )
 
 
-def read_page(settings: Mapping[str, str], configurations: Mapping[str, str], field: str | None = None,
-              value: str = "", older: PageKey | None = None, newer: PageKey | None = None,
-              credential_id: str | None = None) -> Page:
-    """One page of ledger rows, newest first (issuance_date, then id), PAGE_SIZE at most. With a field, only rows whose
-    indexed value for it, as the page shows it, contains the value, in any case; with a credential_id, only rows whose credential ID contains
-    it, in any case. older and newer are page keys (page_key): the rows just older than one, or just newer.
-    configurations maps each type string to its configuration's name."""
+def read_page(settings: Mapping[str, str], configurations: Mapping[str, str], cursor: Cursor | None = None,
+              field: str | None = None, value: str = "", credential_id: str | None = None) -> Page:
+    """One page of ledger rows, newest first (issuance_date, then id), PAGE_SIZE at most, from the cursor (None: the
+    newest page). With a field, only rows whose indexed value for it, as the page shows it, contains the value, in any
+    case; with a credential_id, only rows whose credential ID contains it, in any case. configurations maps each type
+    string to its configuration's name."""
     conditions, params = [], {}
     if field is not None:
         conditions.append(f"{_text('(indexed_attributes -> %(field)s)')} ILIKE %(pattern)s ESCAPE '\\'")
@@ -111,10 +108,10 @@ def read_page(settings: Mapping[str, str], configurations: Mapping[str, str], fi
     if credential_id is not None:
         conditions.append("credential_id ILIKE %(credential_id)s ESCAPE '\\'")
         params.update(credential_id=contains_pattern(credential_id))
-    going_newer = newer is not None and older is None
-    if older is not None or going_newer:
+    going_newer = cursor is not None and cursor.direction == "newer"
+    if cursor is not None:
         conditions.append(f"(issuance_date, id) {'>' if going_newer else '<'} (%(at)s, %(id)s)")
-        params.update(at=(newer if going_newer else older)[0], id=(newer if going_newer else older)[1])
+        params.update(at=cursor.issued, id=cursor.row_id)
     direction = "ASC" if going_newer else "DESC"
     query = (f"SELECT id, credential_id, issuance_date, credential_type, {_INDEXED_TEXT}, credential_status_details "
              "FROM certify.ledger" + (" WHERE " + " AND ".join(conditions) if conditions else "")
@@ -132,11 +129,11 @@ def read_page(settings: Mapping[str, str], configurations: Mapping[str, str], fi
     if not records:
         return Page([], None, None)
     newest, oldest = records[0], records[-1]
-    # Coming from a key, the key's own row lies on the side we came from, so that side has a page.
+    # Coming from a cursor, its own row lies on the side we came from, so that side has a page.
     has_older = more if not going_newer else True
-    has_newer = more if going_newer else older is not None
+    has_newer = more if going_newer else cursor is not None
     return Page(
         rows=[_row(record, configurations) for record in records],
-        older=_key(oldest[2], oldest[0]) if has_older else None,
-        newer=_key(newest[2], newest[0]) if has_newer else None,
+        older=Cursor("older", oldest[2], oldest[0]) if has_older else None,
+        newer=Cursor("newer", newest[2], newest[0]) if has_newer else None,
     )

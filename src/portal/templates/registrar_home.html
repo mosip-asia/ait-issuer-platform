@@ -139,9 +139,9 @@
             <input type="hidden" name="field" value="{{ field }}">
             <input type="hidden" name="value" value="{{ value }}">
             <input type="hidden" name="return_to" value="{{ search_page }}">
-            {% if page_from %}
-            <input type="hidden" name="{{ page_from[0] }}" value="{{ page_from[1] }}">
-            {% endif %}
+            {% for name, key in ({}|with_cursor(cursor)).items() %}
+            <input type="hidden" name="{{ name }}" value="{{ key }}">
+            {% endfor %}
             <button type="submit" name="action" value="{{ 'revoke' if revoking else 'restore' }}" class="btn btn-small{% if revoking %} btn-danger{% endif %}">{{ 'Revoke' if revoking else 'Restore' }}</button>
           </form>
           {% endif %}
@@ -156,8 +156,8 @@
   {% endfor %}
   {% if older or newer %}
   <p class="pager">
-    {% if newer %}<a href="/registrar?{{ {'field': field, 'value': value, 'newer': newer}|urlencode }}">Newer</a>{% endif %}
-    {% if older %}<a href="/registrar?{{ {'field': field, 'value': value, 'older': older}|urlencode }}">Older</a>{% endif %}
+    {% if newer %}<a href="/registrar?{{ {'field': field, 'value': value}|with_cursor(newer)|urlencode }}">Newer</a>{% endif %}
+    {% if older %}<a href="/registrar?{{ {'field': field, 'value': value}|with_cursor(older)|urlencode }}">Older</a>{% endif %}
   </p>
   {% endif %}
   {{ sortable_tables() }}
