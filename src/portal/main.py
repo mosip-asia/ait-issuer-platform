@@ -293,20 +293,23 @@ def registrar_home(request: Request, field: str = "", value: str = "", older: st
 
 
 @app.get("/registrar/credentials", response_model=None)
-def registrar_credentials(request: Request, older: str = "", newer: str = ""):
+def registrar_credentials(request: Request, credential_id: str = "", older: str = "", newer: str = ""):
     """The "All" page: every issued credential of every configuration in one table, newest first, a page at a time,
-    with the searchable fields as columns."""
+    with the searchable fields as columns. A credential ID searches the whole table for IDs that contain it."""
     if signed_out := _signed_out(request):
         return signed_out
-    context = {"searchable_fields": SEARCHABLE_FIELDS, "rows": [], "states": {}, "older": None, "newer": None,
-               "page_error": None, "ledger_error": None, "certify_error": None, "certify_refused": None}
+    credential_id = credential_id.strip()
+    context = {"searchable_fields": SEARCHABLE_FIELDS, "credential_id": credential_id, "rows": [], "states": {},
+               "older": None, "newer": None, "page_error": None, "ledger_error": None, "certify_error": None,
+               "certify_refused": None}
     keys = _page_keys(older, newer)
     if keys is None:
         context["page_error"] = "That page link is broken. Start from the first page."
     else:
         def read() -> dict:
             configurations = certify_client.credential_configurations()
-            page = ledger.read_page(LEDGER_DATABASE, {c["type"]: c["name"] for c in configurations}, **keys)
+            page = ledger.read_page(LEDGER_DATABASE, {c["type"]: c["name"] for c in configurations}, **keys,
+                                    credential_id=credential_id or None)
             return {"rows": page.rows, "older": page.older, "newer": page.newer}
 
         context.update(_read_credentials(read))

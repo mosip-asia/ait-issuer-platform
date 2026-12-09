@@ -238,6 +238,32 @@ def test_a_broken_page_key_is_refused() -> None:
     assert _ids(r.text) == []
 
 
+def test_the_credential_id_search_covers_the_whole_table_in_any_case() -> None:
+    _ledger(*_many(101))
+    c = _registrar()
+    assert "n000" not in _ids(c.get(PAGE).text)  # not on page 1
+    r = c.get(PAGE, params={"credential_id": " N000 "})
+    assert r.status_code == 200, r.text
+    assert _ids(r.text) == ["n000"], _ids(r.text)
+    assert 'name="credential_id" value="N000"' in r.text, r.text  # the box keeps what was searched
+    nothing = c.get(PAGE, params={"credential_id": "n_00"})  # _ is matched literally, not as any one character
+    assert _ids(nothing.text) == [], _ids(nothing.text)
+    assert 'Found nothing: no credential ID contains "n_00".' in nothing.text, nothing.text
+    assert "No credential has been issued yet." not in nothing.text
+
+
+def test_the_credential_id_search_pages_by_key_and_keeps_the_search() -> None:
+    _ledger(*_many(101), _values("other", TRANSCRIPT, "2026-11-01 00:00:00", SOMCHAI, None))
+    c = _registrar()
+    first = c.get(PAGE, params={"credential_id": "CREDENTIAL/N"})
+    assert len(_ids(first.text)) == 100
+    older = _link(first.text, "Older")
+    assert older is not None and older["credential_id"] == "CREDENTIAL/N", older
+    second = c.get(PAGE, params=older)
+    assert _ids(second.text) == ["n000"], _ids(second.text)  # "other" doesn't match
+    assert _link(second.text, "Older") is None
+
+
 def main() -> None:
     test_every_credential_of_every_configuration_shows_in_one_table_newest_first()
     test_an_empty_ledger_says_nothing_was_issued()
@@ -245,6 +271,8 @@ def main() -> None:
     test_101_credentials_page_by_key_both_ways()
     test_a_credential_issued_between_pages_is_neither_repeated_nor_skipped()
     test_a_broken_page_key_is_refused()
+    test_the_credential_id_search_covers_the_whole_table_in_any_case()
+    test_the_credential_id_search_pages_by_key_and_keeps_the_search()
     print("portal/test_all_credentials.py: all tests passed")
 
 

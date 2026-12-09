@@ -93,14 +93,19 @@ def _row(record: tuple, configurations: Mapping[str, str]) -> CredentialRow:
 
 
 def read_page(settings: Mapping[str, str], configurations: Mapping[str, str], field: str | None = None,
-              value: str = "", older: PageKey | None = None, newer: PageKey | None = None) -> Page:
+              value: str = "", older: PageKey | None = None, newer: PageKey | None = None,
+              credential_id: str | None = None) -> Page:
     """One page of ledger rows, newest first (issuance_date, then id), PAGE_SIZE at most. With a field, only rows whose
-    indexed value for it contains the value, in any case. older and newer are page keys (page_key): the rows just
-    older than one, or just newer. configurations maps each type string to its configuration's name."""
+    indexed value for it contains the value, in any case; with a credential_id, only rows whose credential ID contains
+    it, in any case. older and newer are page keys (page_key): the rows just older than one, or just newer.
+    configurations maps each type string to its configuration's name."""
     conditions, params = [], {}
     if field is not None:
         conditions.append("indexed_attributes ->> %(field)s ILIKE %(pattern)s ESCAPE '\\'")
         params.update(field=field, pattern=contains_pattern(value))
+    if credential_id is not None:
+        conditions.append("credential_id ILIKE %(credential_id)s ESCAPE '\\'")
+        params.update(credential_id=contains_pattern(credential_id))
     going_newer = newer is not None and older is None
     if older is not None or going_newer:
         conditions.append(f"(issuance_date, id) {'>' if going_newer else '<'} (%(at)s, %(id)s)")
