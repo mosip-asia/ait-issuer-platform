@@ -110,27 +110,28 @@
     </thead>
     <tbody>
       {% for vc in table.rows %}
+      {% set state = states[vc.status] %}
       <tr>
-        <td><code class="credential-id">{{ vc.credentialId }}</code></td>
-        <td data-sort="{{ vc.issueDate|ledger_time|sort_value }}">{{ vc.issueDate|ledger_time|local_time }}</td>
+        <td><code class="credential-id">{{ vc.credential_id or "" }}</code></td>
+        <td data-sort="{{ vc.issued|sort_value }}">{{ vc.issued|local_time }}</td>
         <td>
-          {% if vc.state == REVOKED %}
+          {% if state == REVOKED %}
           <span class="badge badge-rejected">{{ icon('x-circle', 13) }} Revoked</span>
-          {% elif vc.state == ACTIVE %}
+          {% elif state == ACTIVE %}
           <span class="badge badge-approved">{{ icon('check-circle', 13) }} Active</span>
           {% else %}
           <span class="badge">Not revocable</span>
           {% endif %}
         </td>
         <td class="actions">
-          {% if vc.state in (ACTIVE, REVOKED) %}
-          {% set revoking = vc.state == ACTIVE %}
+          {% if state in (ACTIVE, REVOKED) %}
+          {% set revoking = state == ACTIVE %}
           <form method="post" action="/registrar/credentials/status"
                 onsubmit="return confirm('{{ 'Revoke' if revoking else 'Restore' }} this credential? Verifiers will {{ 'reject' if revoking else 'accept' }} it from the next minute mark.')">
-            <input type="hidden" name="credential_id" value="{{ vc.credentialId }}">
-            <input type="hidden" name="status_list" value="{{ vc.statusListCredentialUrl }}">
-            <input type="hidden" name="status_index" value="{{ vc.statusListIndex }}">
-            <input type="hidden" name="status_purpose" value="{{ vc.statusPurpose }}">
+            <input type="hidden" name="credential_id" value="{{ vc.credential_id }}">
+            <input type="hidden" name="status_list" value="{{ vc.status.list_id }}">
+            <input type="hidden" name="status_index" value="{{ vc.status.index }}">
+            <input type="hidden" name="status_purpose" value="{{ vc.status.purpose }}">
             <input type="hidden" name="field" value="{{ field }}">
             <input type="hidden" name="value" value="{{ value }}">
             <button type="submit" name="action" value="{{ 'revoke' if revoking else 'restore' }}" class="btn btn-small{% if revoking %} btn-danger{% endif %}">{{ 'Revoke' if revoking else 'Restore' }}</button>

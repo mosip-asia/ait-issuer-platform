@@ -10,7 +10,7 @@ from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from portal import auth, certify_client, db, fixtures, ledger, requests as req_workflow, times
+from portal import auth, certify_client, credentials, db, fixtures, ledger, requests as req_workflow, times
 
 # Read once, when the Portal starts: a missing or invalid zone stops it here, naming the setting.
 ZONE = times.installation_zone(os.environ.get(times.ZONE_SETTING))
@@ -215,15 +215,15 @@ def registrar_home(request: Request, field: str = "", value: str = ""):
     certify_error = None
     certify_refused = None
     results = None
+    states = {}
     if field and field not in SEARCHABLE_FIELDS:
         search_error = f"{field!r} isn't a searchable field. Choose one from the list."
     elif field and value:
         try:
-            results = [
-                {"name": c["name"], "rows": certify_client.search(c["type"], field, value)}
-                for c in certify_client.credential_configurations()
-            ]
-            certify_client.fill_row_states([row for table in results for row in table["rows"]])
+            configurations = certify_client.credential_configurations()
+            rows = [row for c in configurations for row in certify_client.search_rows(c, field, value)]
+            results = credentials.tables(rows, [c["name"] for c in configurations])
+            states = certify_client.states(row.status for row in rows)
         except certify_client.CertifyUnavailableError as exc:
             certify_error = str(exc)
             results = None
@@ -243,6 +243,7 @@ def registrar_home(request: Request, field: str = "", value: str = ""):
             "field": field or SEARCHABLE_FIELDS[0],
             "value": value,
             "results": results,
+            "states": states,
             "search_error": search_error,
             "certify_error": certify_error,
             "certify_refused": certify_refused,
