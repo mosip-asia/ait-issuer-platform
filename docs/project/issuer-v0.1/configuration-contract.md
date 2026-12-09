@@ -170,6 +170,8 @@ Runs as `root` with `host.docker.internal` mapped to the host (the local context
 | mount | `/home/mosip/config/certify-installation.properties` | `deploy/<name>/certify-installation.properties` | installation | The per-instance properties: the Authorization Server keys read from the settings (authorization URL, issuer URI, JWK set URI, and the allowed audiences: the wallet client, the in-network credential endpoints and `<CERTIFY_PUBLIC_BASE_URL>/v1/certify/issuance/credential`), the plugin's ten keys including the switch and the Gateway token, the issuer display, `did-url`, the indexed mappings (the plugin's trace keys `tokenSub` and `tokenClientId` among them). `bootstrap.sh` rewrites its `did-url` line after a fresh keystore |
 | mount | `/home/inji/CERTIFY_PKCS12` | `vc-stack/data/CERTIFY_PKCS12` | shared | The keystore directory; Certify creates `local.p12`, the signing key, on first start (git-ignored; ask 2) |
 | mount | `/home/mosip/config/vp_request_config.json` | `vc-stack/config/vp_request_config.json` | shared | Stock Certify file |
+| mount | `/home/mosip/config/certify-logback.xml` | `deploy/base/certify-logback.xml` | shared | Certify's logging config, Spring Boot's own and nothing added ([Certify's logs](#certifys-logs)) |
+| mount | `/var/log/certify` | `certify-logs` | installation | The named volume holding the application log and Tomcat's access log ([Certify's logs](#certifys-logs)) |
 | mount | `/home/inji/additional_jars/issuer-data-provider-plugin.jar` | `vc-stack/plugins/issuer-data-provider-plugin.jar` | shared | The plugin jar, a single read-only file ([Plugin jar](#plugin-jar)) |
 | port | `9090:8090` | | shared | Internal: Certify directly, every API |
 
@@ -208,6 +210,30 @@ Certify publishes revokes and restores to Verifiers in a scheduled job, not when
 | `mosip.certify.batch.status-list-update.lock-at-most-for` | `50m` | How long the lock stays held at most, for a run that never finishes |
 
 A faster schedule needs both the cron expression and `lock-at-least-for` changed: with the default lock, a run scheduled less than 50 seconds after the previous one starts is skipped.
+
+### Certify's logs
+
+Certify writes its application log and Tomcat's access log to files on a volume, as well as its log to the console ([Certify's logs](../../guides/day-0-certify.md#7-certifys-logs): where they are, how to read them, what they can and can't say, and the check). The settings are in `deploy/base/certify-default.properties`, the same for every Installation, and nothing is set per environment.
+
+| Property | Value | What it does |
+|---|---|---|
+| `logging.config` | `/home/mosip/config/certify-logback.xml` | `deploy/base/certify-logback.xml`, mounted beside the properties: it includes Spring Boot's own `base.xml` and nothing else. Without it, the `logback.xml` inside Certify's jar (kernel-keymanager's: JSON, console only) wins, and every `logging.*` property below is ignored. The console log is Spring Boot's text pattern, not JSON |
+| `logging.file.name` | `/var/log/certify/certify.log` | The application log, on the volume. The console log stays on |
+| `logging.logback.rollingpolicy.max-history` | `90` | Archives older than 90 days are deleted |
+| `logging.logback.rollingpolicy.total-size-cap` | `1GB` | Archives past 1 GB in total are deleted, oldest first. The active file comes on top of it |
+| `server.tomcat.accesslog.enabled` | `true` | Tomcat's access log, in its default pattern: one line per call to Certify |
+| `server.tomcat.accesslog.directory` | `/var/log/certify` | On the volume |
+| `server.tomcat.accesslog.max-days` | `90` | Files older than 90 days are deleted. There is no size cap |
+| `server.tomcat.accesslog.buffered` | `false` | A line is on disk when the call returns |
+| `management.endpoints.web.exposure.include` | `health` | The actuator serves only health: not `/actuator/logfile`, which would serve the log file, nor `/actuator/loggers`, which could switch the issue lines off |
+| `management.endpoint.env.show-values` | `NEVER` | The env endpoint, if ever exposed, masks every value |
+
+No `logging.level` is set, so `LedgerUtils` and `DatabaseStatusListIndexProvider` log at INFO. Their lines at issue are the log of who was issued which credential.
+
+In `compose.certify.yaml`:
+
+- **The volume** `certify-logs`, named `${COMPOSE_PROJECT_NAME}_certify-logs_${INSTALLATION}` like the database's and mounted at `/var/log/certify`. Every Compose entry point reaches the same volume, and two Installations on one host never share one. `deploy.sh --wipe` deletes it with the database. Certify writes it as `root`, since the image's own user can't write to a new volume.
+- **Docker's log limits** on `certify`: `logging: {driver: json-file, options: {max-size: 50m, max-file: "5"}}`, so Docker's copy of the console log stays under 250 MB.
 
 ### Fixtures to replace
 

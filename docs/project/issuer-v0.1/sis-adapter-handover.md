@@ -89,15 +89,12 @@ The student passes when there are no holds, the degree is conferred, and the bal
 - **Time:** the transcript's whole answer, body included, must arrive within 10 seconds. For eligibility, the Gateway waits at most 3 seconds to connect and at most 3 seconds for each next piece of the answer. Slower than that, and the claim is refused.
 - **Security:** there is no password or key on these calls. The private network (NetBird) is the only boundary, so the SIS Adapter must not be reachable from anywhere else.
 
-## Privacy: the Issuer stores `sub`
+## Privacy: the Issuer stores and logs `sub`
 
-Campus asked consumers not to store its `sub` during the PoC. Three things to know:
+Under the realms' `ait` scope, `sub` is the student's username (`ait-oauth-adapter` `5267e5c`). Thas confirmed on 2026-12-09 that the Issuer may store and log it. Campus's earlier request not to store `sub` during the PoC was about Keycloak's internal user ID, which `sub` no longer carries. Two things to know:
 
-- **The SIS Adapter** should keep `sub` out of its own storage and access logs.
-- **The Issuer itself stores it.** Certify keeps every issued credential in its ledger, and the Issuer records the token's `sub` there as `tokenSub`. That is how a credential can later be traced to the sign-in that claimed it. Revocation itself goes by `registrationNo`.
-- **Certify also logs it, and more.** For each issued credential, `io.mosip.certify.utils.LedgerUtils` writes one INFO line per value the ledger indexes, in plain text: `fullName`, `academicProgram`, `registrationNo`, `tokenSub` and `tokenClientId`. So the log holds the student's name and programme too, and the `sub` twice when the `sub` is the student number (`registrationNo` is then the same value). The logging is Certify's own code. Which claims get indexed is the Issuer's choice, the `mosip.certify.indexed-mappings.*` lines in the Installation's `certify-installation.properties`.
-
-If campus's `sub` is an internal account id they don't want stored, they need to say so before go-live. The fix on Thas's side is small: trace by `registrationNo` from the record instead of `sub`. The question is in [`spec-part-2.md`](spec-part-2.md) under "If campus picks (b)".
+- **The Issuer stores it.** Certify keeps every issued credential in its ledger, and the Issuer records the token's `sub` there as `tokenSub`. That is how a credential is traced to the sign-in that claimed it, and how staff find a student's credentials in the Admin Portal.
+- **Certify also logs it, and more.** For each issued credential, `io.mosip.certify.utils.LedgerUtils` writes one INFO line per value the ledger indexes, in plain text: `fullName`, `academicProgram`, `registrationNo`, `tokenSub` and `tokenClientId`. So the log holds the student's name and programme too, and the `sub` twice when the `sub` is the student number (`registrationNo` is then the same value). The logging is Certify's own code. Which claims get indexed is the Issuer's choice, the `mosip.certify.indexed-mappings.*` lines in the Installation's `certify-installation.properties`. Certify keeps that log for 90 days ([Certify's logs](../../guides/day-0-certify.md#7-certifys-logs)).
 
 ## How to check an Adapter
 

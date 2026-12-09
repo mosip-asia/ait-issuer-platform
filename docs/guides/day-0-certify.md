@@ -1,6 +1,6 @@
 ---
 title: "Stage 1: Inji Certify Day-0 Deployment Guide"
-description: "Step-by-step operational runbook for deploying Inji Certify (the Issuer engine), configuring tenant templates and SQL seeds, deriving the did:key from the keystore, discovering the Keycloak JWKS endpoint, connecting to the upstream SIS Adapter, and verifying OpenID4VCI discovery."
+description: "Step-by-step operational runbook for deploying Inji Certify (the Issuer engine), configuring tenant templates and SQL seeds, deriving the did:key from the keystore, discovering the Keycloak JWKS endpoint, connecting to the upstream SIS Adapter, verifying OpenID4VCI discovery, and keeping Certify's logs on a volume (how to read them, what they can and can't say, a PASS/FAIL check, and running it on dev)."
 tags:
   - guide
   - deployment
@@ -431,7 +431,7 @@ To verify that Inji Certify itself is healthy and operational before connecting 
    bash scripts/smoke-test-certify.sh https://issuer.dpi.ait.ac.th
    ```
    *Validates 4 essential engine checkpoints:*
-   - `[1/4] System Health & Database`: Verifies Spring Boot runtime is UP and PostgreSQL database is connected.
+   - `[1/4] System Health & Database`: Reads `/actuator/health`. This step is soft: it never fails the test. Without a token Certify answers `Full authentication is required` (HTTP 200), not `UP`, and the step only notes that the actuator answers ([section 7.A](#a-where-the-files-are-and-how-long-theyre-kept)).
    - `[2/4] Cryptographic Identity & Public Keys`: Verifies keystore loading, extracts live `did:key`, confirms it matches `CERTIFY_DID` in `.env`, and checks public JWKS.
    - `[3/4] OpenID4VCI Discovery & Registered VCs`: Confirms discovery metadata is served and verifies registered credentials (`ait-student-id`, `ait-transcript`).
    - `[4/4] Status List Revocation Registry`: Confirms W3C Bitstring / StatusList2021 endpoint returns HTTP 200 OK.
@@ -479,7 +479,170 @@ To verify that Inji Certify itself is healthy and operational before connecting 
 
 ---
 
-## 7. Troubleshooting Matrix
+## 7. Certify's logs
+
+Certify writes two logs to files on a Docker volume, beside its console log: its application log and Tomcat's access log. They outlive a restart and a redeploy. Together with Certify's two tables they record who was issued which credential and every call made to Certify. The settings are in `deploy/base/certify-default.properties` and `compose.certify.yaml`, the same for every Installation, and the [configuration contract](../project/issuer-v0.1/configuration-contract.md#certifys-logs) lists them. Certify's code isn't changed. Thas proves this on the local stack; Jo sets it up on dev from [Running it on dev](#e-running-it-on-dev). Thas owns this section.
+
+### A. Where the files are and how long they're kept
+
+Both logs are on the volume `${COMPOSE_PROJECT_NAME}_certify-logs_${INSTALLATION}` (`vc-stack_certify-logs_ait` on the local `ait` stack), which Certify mounts at `/var/log/certify`:
+
+| File | What it holds | How long it's kept |
+|---|---|---|
+| `certify.log` | The application log: the same lines as the console, in Spring Boot's text pattern. It rolls every day, and at 10 MB, into gzipped archives named `certify.log.<date>.<n>.gz` | Archives are deleted after 90 days, and when they pass 1 GB in total, oldest first. The 1 GB doesn't count the active file |
+| `access_log.<date>.log` | Tomcat's access log: one line per call to Certify (client, time, method, path, HTTP code, size), written to disk when the call returns | Files are deleted after 90 days. There is no size cap |
+
+Docker keeps its own copy of the console log (`docker compose logs certify`), at most 5 files of 50 MB, and drops it when the container is removed.
+
+Things to know:
+
+- **Times are UTC**, from the container's clock. The Portal shows times in the Installation's time zone (`+07` for `ait`).
+- **`./scripts/deploy.sh --wipe` deletes the logs.** It runs `docker compose down -v`, which removes this volume along with the database's.
+- **Certify writes the files as `root`** (`user: root` in `compose.certify.yaml`), because the image's own user can't write to a new volume.
+- **Noise shortens the 90 days.** The status-list job logs every minute, every status-list GET logs a line, and every error logs a stack trace of about 15 KB. A burst can push the archives past 1 GB, and then the oldest are deleted before 90 days. The tables keep the record regardless. A day with 100 issues and one restart came to about 8.5 MB uncompressed on the local stack (archives are gzipped), far from the cap. The 100 issues are an assumption, not a measurement.
+- **Don't poll `/actuator/health` without a token.** Certify answers `Full authentication is required` (HTTP 200) and logs a stack trace of about 15 KB each time. One poll a second writes about 1.3 GB a day, more than the 1 GB cap, which then deletes the issue lines to make room.
+- **The actuator serves only `health`.** With a log file set, Spring Boot would also serve the file at `/actuator/logfile`, and `/actuator/loggers` could switch the issue lines off. Certify already asked for a token on its actuator, so this is defence in depth. Without a token, health answers `Full authentication is required`, not `UP`.
+- **Retention isn't checked at run time.** Logback reports nothing about its rolling policy, so the 90 days and the 1 GB rest on Spring Boot and Tomcat honouring their settings.
+- **The files hold student data**: names, programmes, registration numbers and usernames. Anyone who can run Docker on the host can read them. With real students, never print them in full, copy them off the host, or show them on screen.
+
+### B. How to read them
+
+From the repository root, while Certify runs:
+
+```bash
+docker compose exec certify ls -l /var/log/certify
+docker compose exec certify tail -n 50 /var/log/certify/certify.log
+# Who was issued a credential: one line per indexed value, here the username
+docker compose exec certify grep -h "under key 'tokenSub'" /var/log/certify/certify.log
+# The status-list entry each issue claimed, which leads to the ledger row and the credential ID
+docker compose exec certify grep -h "Successfully claimed index" /var/log/certify/certify.log
+# Every revoke or restore call
+docker compose exec certify sh -c "grep -h 'POST /v1/certify/credentials/status ' /var/log/certify/access_log.*"
+# An archive
+docker compose exec certify sh -c "zcat /var/log/certify/certify.log.<date>.0.gz | grep 'under key'"
+```
+
+While Certify is down, read the volume through a container of Certify's image instead: `docker run --rm -v vc-stack_certify-logs_ait:/logs:ro --entrypoint ls ghcr.io/mosip-asia/ait-certify:<tag> -l /logs`.
+
+An issue writes lines like these to `certify.log` (made-up student; `<time>` is UTC, `<trace>` the request's trace ID):
+
+```
+<time>  INFO 1 --- [certify] [http-nio-8090-exec-3] [<trace>] io.mosip.certify.utils.LedgerUtils       : Added processed value 'st120001' to indexed attributes under key 'tokenSub'
+<time>  INFO 1 --- [certify] [http-nio-8090-exec-3] [<trace>] i.m.c.s.DatabaseStatusListIndexProvider  : Successfully claimed index 59647 for status list: <list ID>
+```
+
+A revoke or restore writes one line to `access_log.<date>.log`:
+
+```
+<client> - - [09/Dec/2026:07:58:04 +0000] "POST /v1/certify/credentials/status HTTP/1.1" 200 424
+```
+
+### C. What each record can and can't say
+
+- **The issue lines record an issue attempted.** Certify writes them, and the ledger row, before it signs the credential, so a failed signing still leaves them. A credential the Wallet received is one whose ledger row exists and whose request didn't end in an error.
+- **The issue lines name the student and the status-list entry, not the credential ID.** The status list and index lead to the ledger row, which holds it.
+- **The access log shows when a status call was made, not which credential or whether Certify accepted it.**
+- **Nothing names the staff member who revoked.**
+- **The full record is Certify's two tables**, read by credential ID.
+
+Which record answers which question, and what each can't say, is in [VC revocation, "The record"](../concepts/vc-revocation.md#the-record).
+
+### D. The check
+
+`scripts/certify-logs-check.sh` prints `PASS` or `FAIL` per step, from what Certify actually wrote to the volume. It counts only lines stamped after the second it starts in, by Certify's own clock, so lines from earlier runs can't make it pass. It needs Docker, `curl` and `python3` on the host, and `INSTALLATION`, `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE` and `CERTIFY_PUBLIC_BASE_URL` in `.env` (`IMAGE_TAG` too for part B).
+
+- **Part A**, on any stack, dev included. It issues nothing. It fetches a status list by an ID made up for the run, and checks that a new application-log line and a new access-log line land on the volume. It then recreates Certify (`docker compose up -d --no-deps --force-recreate certify`, a minute without Certify), fetches again, and checks that the new lines land in the same files and the earlier lines are still there. Last, it checks that `/actuator/logfile` and `/actuator/loggers` answer 404 and that `/actuator/health` is served.
+- **Part B**, with `--issue`, on the local `ait` stack only, because dev runs no Mimoto. It issues one transcript to the made-up student `st120001` through the Wallet's Mimoto, then revokes and restores it with the Portal's own calls to Certify. It checks for one new `tokenSub` line with that student, one new claimed-index line naming the new ledger row's list and index, and exactly two new `POST /v1/certify/credentials/status` access lines.
+
+To run both from a fresh clone you need what [Print from the Wallet](./print-from-the-wallet.md#what-you-need) needs: a Linux shell (on Windows, WSL, from a clone in WSL's own home folder), Docker with Compose v2, ports 80 and 8088 free, `*.localhost` resolving to this machine, and the internet.
+
+```bash
+git clone https://github.com/mosip-asia/ait-issuer-platform.git ait-transcript
+cd ait-transcript
+git switch feat/certify-logging
+cp .env.example .env
+```
+
+Until this work is merged into `dev`, it is on `feat/certify-logging`. Once it is merged, make the third line `git switch dev`. In `.env`, change these three lines and leave the rest as the example has them, so the stack runs the stand-in Keycloak and the mock Adapter and Certify trusts that Keycloak:
+
+```
+COMPOSE_FILE=compose.yaml:compose.mock.yaml
+AUTH_SERVER_ISSUER=http://auth.localhost/realms/ait
+AUTH_SERVER_JWKS_URL=http://auth.localhost/realms/ait/protocol/openid-connect/certs
+```
+
+Then start the stack and Mimoto, and run the check:
+
+```bash
+./scripts/deploy.sh ait --build
+./scripts/mimoto-up.sh
+./scripts/certify-logs-check.sh --issue
+```
+
+`deploy.sh` ends with Certify's smoke test. `mimoto-up.sh` is safe to run again after a failure ([Print from the Wallet, section 2](./print-from-the-wallet.md#2-start-mimoto)).
+
+It ends with `certify logs check: PASS`, and the exit status is 0:
+
+```
+PASS setup: Certify's /var/log/certify is the volume vc-stack_certify-logs_ait
+start marker: <time>Z (Certify's clock); only lines stamped after it count
+PASS A 1 (before the recreate): GET status list answered 200
+PASS A 1: 1 new application-log line(s) for the fetch in certify.log
+PASS A 1: 1 new access-log line(s) for the fetch in access_log.<date>.log
+PASS A 2: Certify recreated and answering
+PASS A 3 (after the recreate): GET status list answered 200
+PASS A 3: a new application-log line for the second fetch
+PASS A 3: a new access-log line for the second fetch
+PASS A 3: the application log is still certify.log
+PASS A 3: the access log is still access_log.<date>.log
+PASS A 3: the lines from before the recreate are still there
+PASS A 4: /actuator/logfile isn't served (404)
+PASS A 4: /actuator/loggers isn't served (404)
+PASS A 4: /actuator/health is served (UP, or Certify's request for authentication)
+PASS B 1: issued one transcript to st120001 through Mimoto; sent the revoke and the restore (no HTTP error)
+PASS B 2: one new LedgerUtils tokenSub line holds st120001
+PASS B 3: one new claimed-index line names the new ledger row's list and index <n>
+PASS B 4: two new access lines for POST /v1/certify/credentials/status
+certify logs check: PASS
+```
+
+Without `--issue` it stops after A 4. A run that ends with `certify logs check: FAIL` failed, and its `FAIL` lines name the step. The check prints file names, counts and codes, never a logged line, because the lines name students. The transcript part B issues stays in Certify's ledger, active.
+
+When something fails:
+
+| What you see | Cause |
+|---|---|
+| `FAIL setup: no .env`, or `FAIL setup: <name> is not set in .env` | No `.env`, or it lacks the line: bring the stack up with `scripts/deploy.sh` first. |
+| `FAIL setup: Certify doesn't answer .../.well-known/openid-credential-issuer` | Certify is down or still starting: `docker compose logs certify`. |
+| `FAIL setup: Certify's /var/log/certify is 'not mounted', not the volume ...` | Certify was started from a `compose.certify.yaml` without the log volume: run `deploy.sh` again from this commit. A different volume name means `.env`'s `COMPOSE_PROJECT_NAME` or `INSTALLATION` isn't what the stack was started with. |
+| `FAIL A 1: GET status list answered <code>` | Certify's `/v1/certify/credentials/status-list/` isn't reachable at `CERTIFY_PUBLIC_BASE_URL`. |
+| `FAIL A 1: no new application-log line for the fetch` (and the same in A 3) | Certify isn't writing `certify.log`: `logging.file.name` or `logging.config` is missing from `certify-default.properties`, or `certify-logback.xml` isn't mounted, so Certify's jar's own logback config wins. |
+| `FAIL A 1: no new access-log line for the fetch` | A `server.tomcat.accesslog.*` setting is missing. |
+| `FAIL A 2: ...` | Compose couldn't recreate `certify` with `.env`'s `COMPOSE_FILE`, or Certify didn't come back within 5 minutes: `docker compose logs certify`. |
+| `FAIL A 3: lines from before the recreate are gone`, or the new lines are in another file | The log folder isn't on the named volume, so the recreate started a new one. |
+| `FAIL A 4: /actuator/logfile answered 200` (or `loggers`) | `management.endpoints.web.exposure.include` isn't `health`. |
+| `FAIL A 4: /actuator/health answered 404` | The exposure leaves out `health`, or, on dev, the ingress doesn't forward `/v1/certify/actuator/`. |
+| `FAIL B 1: issue, revoke and restore didn't run` | Mimoto or the local Keycloak isn't ready: run `./scripts/mimoto-up.sh`, then `./scripts/print-check.sh`, whose failure table in [Print from the Wallet](./print-from-the-wallet.md#when-something-fails) names the cause. |
+| `FAIL B 2` or `FAIL B 3` with 2 or more lines | Another issue to the same student ran during the check: run it again alone. With 0 lines, a `logging.level` setting hides `LedgerUtils` or `DatabaseStatusListIndexProvider`. |
+| `FAIL B 4: <n> new access lines ..., not 2` | Another status call ran during the check (the Portal, `revoke-check.sh`): run it again alone. |
+
+### E. Running it on dev
+
+What the logs need where Certify is deployed, and how to see each part working locally. How dev keeps, backs up or ships the logs is Jo's to design.
+
+- **Nothing to set.** The settings are in `deploy/base/` and the volume in `compose.certify.yaml`, both in dev's sparse checkout. The first deploy of a commit that has them creates the volume `<COMPOSE_PROJECT_NAME>_certify-logs_<INSTALLATION>`, from dev's own `.env`, and Certify starts writing to it.
+- **The console log is text now, not JSON.** Certify's jar carried kernel-keymanager's `logback.xml`, which logged JSON to the console. `certify-logback.xml` replaces it with Spring Boot's own config, so `docker compose logs certify` shows Spring Boot's text pattern. Anything on dev that parses Certify's console output must read text. Locally: `docker compose logs certify` shows text lines.
+- **Disk:** up to 1 GB of archives, plus the active `certify.log`, the access logs (about 110 bytes a call, 90 days), and Docker's 250 MB of console log. Locally: section B's `ls -l` shows the files and their sizes.
+- **`wipe=true` deletes the logs**, since it runs `down -v`. Copy the volume first if its contents must outlive a wipe. Locally: `scripts/deploy.sh` runs `docker compose down -v` under `--wipe`.
+- **Monitoring must not poll `/actuator/health` without a token**, or each poll writes a 15 KB stack trace and the cap deletes the oldest issue lines early. Locally: `curl -s http://issuer.localhost/v1/certify/actuator/health` answers `Full authentication is required`, and `certify.log` grows by a stack trace.
+- **Who can read the files:** anyone who can run Docker on dev's host. They hold student data for 90 days. Locally: section B's commands read them with no credential but Docker.
+- **The check on dev:** run part A from dev's checkout, `./scripts/certify-logs-check.sh`, without `--issue`. It recreates Certify, so Certify is unavailable for about a minute. If dev's ingress doesn't forward `/v1/certify/actuator/`, A 4's health line fails while `logfile` and `loggers` pass; that is the ingress, not the logs.
+
+Locally: part A prints `PASS`, and `docker volume ls` lists `vc-stack_certify-logs_ait`.
+
+---
+
+## 8. Troubleshooting Matrix
 
 | Symptom | Root Cause | Fix |
 |---|---|---|

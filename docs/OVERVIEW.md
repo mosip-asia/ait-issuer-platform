@@ -41,7 +41,7 @@ This repository houses the **Institutional Verifiable Credential Platform (Issue
 - [Credential templates in VC Lab](./guides/vc-lab-templates.md): How a SIS field reaches the printed page (mapping, `#claimValue`), the four files VC Lab takes, and its PDF and quick view.
 - [Print from the Wallet on the local stack](./guides/print-from-the-wallet.md): Start `ait-mimoto` beside the local stack, run the print check (course grid from `courses`), swap a template, place a Background, print a VC Lab Package and compare it with VC Lab's preview, and see what running it on dev takes (VC Lab and its renderer included).
 - [Search, revoke and restore from the Admin Portal on the local stack](./guides/revoke-from-the-portal.md): Find a transcript's hard copy in the Portal by part of its `tokenSub`, list every issued credential, revoke and restore one, run the revoke check (PASS or FAIL, from the Verifier's answer on the hard copy's QR), and see what running the Portal on dev takes (Certify's internal network, the time zone, the searchable fields, and the read-only database role `certify_reader` with its `CERTIFY_DB_PASSWORD` and its PASS/FAIL role check).
-- [VC revocation](./concepts/vc-revocation.md): What a revoke acts on, how it reaches Verifiers (Certify's minute job, 0 to 60 seconds), and where the record of issues, revokes and restores lives, which the Portal's staff pages read.
+- [VC revocation](./concepts/vc-revocation.md): What a revoke acts on, how it reaches Verifiers (Certify's minute job, 0 to 60 seconds), where the record of issues, revokes and restores lives (the Portal's staff pages read it), and which record (Certify's logs or its two tables) answers which question.
 - [Wallet developer URLs](./guides/wallet-developer-urls.md) & [Non-Inji OpenID4VCI wallets](./guides/other-openid4vci-wallets.md): Guidelines for external wallet integration.
 - [Schemas](./schemas/): Master JSON schemas and sample credential payloads.
 
@@ -52,7 +52,7 @@ This repository houses the **Institutional Verifiable Credential Platform (Issue
 Lookup guides for operators, developers, and agents:
 
 - [Day-0 Deployment Roadmap & Architecture Strategy](./guides/day-0-deployment.md): Master strategy across the 3 modular deployment stages.
-  - [Stage 1: Inji Certify Day-0 Deployment Guide](./guides/day-0-certify.md): Core issuer engine, tenant templates/SQL, and SIS adapter connection.
+  - [Stage 1: Inji Certify Day-0 Deployment Guide](./guides/day-0-certify.md): Core issuer engine, tenant templates/SQL, SIS adapter connection, and Certify's logs (on a volume for 90 days, how to read them, what they can and can't say, a PASS/FAIL check, and running it on dev).
   - [Stage 2: Inji Web Wallet Day-0 Deployment Guide](./guides/day-0-wallet.md): Holder wallet UI, Keycloak OAuth client configuration, and VCGA catalog.
   - [Stage 3: Inji Verify Day-0 Deployment Guide](./guides/day-0-verify.md): Branded verifier UI, verification rules, and VDR schema trust.
 - [CI/CD & Deployment Architecture](./deployment.md): Branch promotions (`dev` -> `uat` -> `main`), secrets, and SSH deployment over NetBird.
