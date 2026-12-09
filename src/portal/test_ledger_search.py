@@ -243,6 +243,20 @@ def test_a_field_not_in_the_setting_is_refused_without_reading_the_database() ->
     assert "can't be read" not in r.text
 
 
+def test_a_row_without_a_credential_id_shows_its_state_and_offers_no_revoke_or_restore() -> None:
+    ledger(  # a failed signing can leave a row with a status entry and no credential ID
+        values(None, TRANSCRIPT, "2026-12-02 00:00:00", NARA, 7),  # its bit is set: revoked
+        values(None, TRANSCRIPT, "2026-12-01 00:00:00", NARA, 8),  # active
+    )
+    r = _search(registrar(), "st900001")
+    body = _tables(r.text)["AIT Transcript"].split("<tbody>", 1)[1].split("</tbody>", 1)[0]
+    rows = re.findall(r"<tr>(.*?)</tr>", body, re.S)
+    assert len(rows) == 2, body
+    for row, state in zip(rows, ("Revoked", "Active")):
+        assert '<code class="credential-id"></code>' in row and f"{state}<" in row, row
+        assert "<form" not in row, row
+
+
 def _action_form(html: str, cid: str, action: str) -> dict[str, str]:
     """The hidden fields of the row's Revoke or Restore form, as the browser would send them."""
     forms = [f for f in _row_html(html, cid).split("<form")[1:] if f'value="{action}"' in f]
@@ -288,6 +302,7 @@ def main() -> None:
     test_an_unreadable_database_shows_only_the_fixed_message_and_the_request_queue_still_renders()
     test_a_field_not_in_the_setting_is_refused_without_reading_the_database()
     test_revoke_and_restore_from_a_search_row_send_the_ledgers_status_entry_and_return_to_the_same_page()
+    test_a_row_without_a_credential_id_shows_its_state_and_offers_no_revoke_or_restore()
     print("portal/test_ledger_search.py: all tests passed")
 
 

@@ -127,7 +127,8 @@
         <td>{{ vc.indexed.get(key, "") }}</td>
         {% endfor %}
         <td class="actions">
-          {% if state in (ACTIVE, REVOKED) %}
+          {# Certify's status call names the credential: a row without an ID can't be changed. #}
+          {% if vc.credential_id and state in (ACTIVE, REVOKED) %}
           {% set revoking = state == ACTIVE %}
           <form method="post" action="/registrar/credentials/status"
                 onsubmit="return confirm('{{ 'Revoke' if revoking else 'Restore' }} this credential? Verifiers will {{ 'reject' if revoking else 'accept' }} it from the next minute mark.')">
