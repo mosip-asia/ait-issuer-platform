@@ -1,6 +1,6 @@
 ---
 title: VC Revocation
-description: What a revoke acts on, how it reaches Verifiers (Certify's minute job, 0 to 60 seconds), and where the record of issues, revokes and restores lives.
+description: What a revoke acts on, how it reaches Verifiers (Certify's minute job, 0 to 60 seconds), where the record of issues, revokes and restores lives, and which record (Certify's logs or its two tables) answers which question.
 type: concept
 tags:
   - wiki
@@ -27,14 +27,25 @@ A faster schedule alone doesn't speed it up. The job runs under a ShedLock lock 
 
 ## The record
 
-The record of what was issued, revoked and restored is Certify's own two tables, in its database's `certify` schema. Nothing else keeps one: the Portal has no log, and Certify's log never names a credential ID.
+The full record of what was issued, revoked and restored is Certify's own two tables, in its database's `certify` schema. Certify's application log and its access log answer part of it, and are kept for 90 days on a volume ([Certify's logs](../guides/day-0-certify.md#7-certifys-logs)). The Portal keeps no log.
 
 | Table | One row per | Holds |
 |---|---|---|
 | `ledger` | issue | The credential ID, the issuer, the type string (for the transcript `AitTranscriptCredential,VerifiableCredential`), the issue time (`issuance_date`, UTC stored without a zone), the indexed values (`indexed_attributes`) and the status-list entry |
 | `credential_status_transaction` | revoke or restore | The credential ID, `status_value` (`true` revoke, `false` restore), the status list and index, when it was sent (`cr_dtimes`), and whether the job has published it (`is_processed`, `processed_dtimes`) |
 
-A credential is recorded in the ledger when Certify signs it, before any Wallet prints it, so a failed print still leaves a row. Certify's log at issue names the type, the status list and index, and each indexed value in plain text; the status call logs nothing; the job logs only status-list IDs and counts. To answer "what happened to this credential", read both tables by its credential ID.
+Certify writes a credential's ledger row, and its log lines at issue, before it signs the credential, so a failed signing or a failed print still leaves them: they record an issue attempted. A credential the Wallet received is one whose ledger row exists and whose request didn't end in an error.
+
+Which record answers which question:
+
+| Question | Record | What it can't say |
+|---|---|---|
+| Who was issued a credential, and when | The application log at issue: one `LedgerUtils` line per indexed value, in plain text (`tokenSub`, `registrationNo`, `fullName`, `academicProgram` and `tokenClientId` for `ait`; `tokenSub`, `teamId` and `tokenClientId` for `hackathon`), and `Successfully claimed index <i> for status list: <list>`. The status list and index are unique per credential and lead to its ledger row, which holds the credential ID | The credential ID itself, and whether the signing succeeded |
+| When a status call was made | The access log: a `POST /v1/certify/credentials/status` line per call, with its time and HTTP code | Which credential, whether it was a revoke or a restore, and whether Certify accepted it: Certify answers HTTP 200 to most failed calls too. The application log writes nothing for a status call |
+| What happened to one credential | Both tables, by its credential ID | Who revoked |
+| Who revoked or restored | Nothing names the staff member: Certify's status call takes no user. This waits for the Portal's sign-in (issuer-v0.1 ticket 17) | |
+
+The status-list job logs only status-list IDs and counts. Both logs stamp times in UTC; the Portal shows times in the Installation's time zone.
 
 ## What revocation doesn't do
 
@@ -52,4 +63,5 @@ Revocation acts on credentials already issued. Stopping future issues is the SIS
 - [Print from the Wallet](../guides/print-from-the-wallet.md): the hard copy and its QR on the local stack
 - [Search, revoke and restore from the Admin Portal](../guides/revoke-from-the-portal.md): the revoke and restore on the local stack, checked against the Verifier
 - [Transcript credential design](./transcript-credential.md): the template the status entry lives in
-- [Configuration contract](../project/issuer-v0.1/configuration-contract.md): the job's settings and the Portal's
+- [Certify's logs](../guides/day-0-certify.md#7-certifys-logs): where the application log and the access log are, how to read them, and their check
+- [Configuration contract](../project/issuer-v0.1/configuration-contract.md): the job's settings, the logs' and the Portal's
