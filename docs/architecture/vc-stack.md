@@ -53,6 +53,7 @@ flowchart TD
   PublicGateway --> CertifyNginx
   PublicGateway --> VerifyAPI
   DemoApp -.->|ledger search, revoke| CertifyNginx
+  DemoApp -.->|"staff pages: ledger table, as certify_reader"| DB
 ```
 
 ## Deployments
