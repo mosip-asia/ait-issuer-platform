@@ -33,12 +33,12 @@ failed=0
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1: $2"; failed=1; }
 
-# expect_refused <assertion> <sql>: the statement fails with "permission denied", not with any other error.
+# expect_refused <assertion> <refusal> <sql>: the statement fails with this refusal, not with any other error.
 expect_refused() {
   local out
-  if out="$(as_reader "$2")"; then
+  if out="$(as_reader "$3")"; then
     fail "$1" "it ran"
-  elif grep -q "permission denied" <<<"$out"; then
+  elif grep -qF "$2" <<<"$out"; then
     pass "$1"
   else
     fail "$1" "$out"
@@ -55,11 +55,14 @@ else
   fail "SELECT of the granted ledger columns works" "$out"
 fi
 
-expect_refused "SELECT of certify.credential_config is refused" "SELECT 1 FROM certify.credential_config LIMIT 1"
-# Rolled back, so a role that can write leaves no row behind.
-expect_refused "INSERT into certify.ledger is refused" "BEGIN; INSERT INTO certify.ledger (issuer_id, issuance_date,
-  credential_type) VALUES ('role-check', now(), 'role-check'); ROLLBACK"
-expect_refused "CREATE TEMP TABLE is refused" "CREATE TEMP TABLE reader_role_check (x int)"
+expect_refused "SELECT of certify.credential_config is refused" "permission denied for table credential_config" \
+  "SELECT 1 FROM certify.credential_config LIMIT 1"
+# The id is given, so the refusal is the table's and not its sequence's. Rolled back: a role that can write leaves no row.
+expect_refused "INSERT into certify.ledger is refused" "permission denied for table ledger" \
+  "BEGIN; INSERT INTO certify.ledger (id, issuer_id, issuance_date, credential_type)
+   VALUES (-1, 'role-check', now(), 'role-check'); ROLLBACK"
+expect_refused "CREATE TEMP TABLE is refused" "permission denied to create temporary tables" \
+  "CREATE TEMP TABLE reader_role_check (x int)"
 
 if [ "$failed" -eq 0 ]; then echo "RESULT PASS"; else echo "RESULT FAIL"; fi
 exit "$failed"
