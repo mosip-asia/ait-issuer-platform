@@ -10,9 +10,13 @@ import base64
 import gzip
 import os
 from functools import lru_cache
-from typing import Any
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any
 
 import httpx
+
+if TYPE_CHECKING:  # portal.credentials reads Certify through this module
+    from portal.credentials import StatusEntry
 
 # Certify's API and its DID document, set in deploy/<installation>/portal.env. No default: the Portal refuses to start
 # without them (required_url).
@@ -104,18 +108,20 @@ def search(credential_type: str, field: str, value: str) -> list[dict[str, Any]]
         raise CertifyUnavailableError(f"ledger search failed: {exc}") from exc
 
 
-def fill_row_states(rows: list[dict[str, Any]]) -> None:
-    """Set each row's "state" as Verifiers see it, from the public status lists, fetching each list once."""
+def states_by_entry(entries: Iterable[StatusEntry | None]) -> dict[StatusEntry | None, str]:
+    """Each status entry's state as Verifiers see it, from the public status lists, fetching each list once. No entry
+    is not revocable."""
     lists: dict[str, str] = {}
-    for row in rows:
-        list_id, index = row.get("statusListCredentialUrl"), row.get("statusListIndex")
-        if list_id is None or index is None:
-            row["state"] = NOT_REVOCABLE
+    found: dict[StatusEntry | None, str] = {}
+    for entry in entries:
+        if entry is None:
+            found[None] = NOT_REVOCABLE
             continue
-        if list_id not in lists:
-            status_list = _get(f"{CERTIFY_BASE_URL}/credentials/status-list/{list_id}", "reading a status list")
-            lists[list_id] = status_list["credentialSubject"]["encodedList"]
-        row["state"] = REVOKED if _bitstring_bit(lists[list_id], index) else ACTIVE
+        if entry.list_id not in lists:
+            status_list = _get(f"{CERTIFY_BASE_URL}/credentials/status-list/{entry.list_id}", "reading a status list")
+            lists[entry.list_id] = status_list["credentialSubject"]["encodedList"]
+        found[entry] = REVOKED if _bitstring_bit(lists[entry.list_id], entry.index) else ACTIVE
+    return found
 
 
 def _bitstring_bit(encoded_list: str, index: int) -> bool:

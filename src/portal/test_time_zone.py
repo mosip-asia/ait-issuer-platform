@@ -23,6 +23,11 @@ os.environ["PORTAL_TIME_ZONE"] = "Asia/Tokyo"
 os.environ["PORTAL_SEARCHABLE_FIELDS"] = "tokenSub"
 os.environ["CERTIFY_BASE_URL"] = "http://certify-nginx/v1/certify"
 os.environ["CERTIFY_DID_URL"] = "http://certify-nginx/.well-known/did.json"
+# The Portal's database settings: it refuses to start without them. Nothing here reads the database.
+os.environ["CERTIFY_DB_HOST"] = "database"
+os.environ["CERTIFY_DB_NAME"] = "inji_certify"
+os.environ["CERTIFY_DB_USER"] = "certify_reader"
+os.environ["CERTIFY_DB_PASSWORD"] = "not-used-here"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
