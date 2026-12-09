@@ -393,7 +393,7 @@ def test_an_active_row_offers_revoke_a_revoked_row_restore_and_a_not_revocable_r
 
 def _search_of(location: str) -> dict[str, str]:
     path, _, query = location.partition("?")
-    assert path == "/registrar", location
+    assert path == API_SEARCH, location  # back on the page the form came from
     return {k: v for k, v in parse_qsl(query) if k in ("field", "value")}
 
 
@@ -410,9 +410,9 @@ def test_revoke_sends_status_true_for_the_chosen_credential_only_and_shows_the_n
     assert r.status_code == 303
     assert [(x["credentialId"], x["status"]) for x in FakeCertify.status_calls] == [
         ("https://ait.example/credential/bbbb2222", True)], FakeCertify.status_calls
-    # The redirect carries the same search, to the staff search on the ledger (test_ledger_search.py shows its rows).
     assert _search_of(r.headers["location"]) == SEARCH, r.headers["location"]
     back = c.get(r.headers["location"])
+    assert _state(_tables(back.text)["AIT Transcript"], "bbbb2222") == "Active"  # the same search's rows
     assert "0 to 60 seconds from now" in back.text, back.text
     # The notice stays on the page: no toast that fades out or removes itself.
     assert "toast" not in back.text and "setTimeout" not in back.text, back.text
@@ -484,8 +484,19 @@ def test_the_api_search_needs_a_registrar_and_no_page_links_to_it() -> None:
     assert r.status_code == 303 and r.headers["location"] == "/registrar/login"
     assert FakeCertify.searches == []
     c = _registrar()
-    for page in ("/registrar", API_SEARCH):
-        assert API_SEARCH not in c.get(page, params=SEARCH).text, page
+    for page in ("/registrar", API_SEARCH):  # its own revoke forms name it, to return there, but nothing links it
+        assert f'href="{API_SEARCH}' not in c.get(page, params=SEARCH).text, page
+    assert API_SEARCH not in c.get("/registrar").text
+
+
+def test_the_status_route_returns_only_to_a_search_page_never_to_another_url() -> None:
+    c = _registrar()
+    page = c.get(API_SEARCH, params=SEARCH).text
+    fields = {**_action_form(page, "bbbb2222", "revoke"), "return_to": "https://elsewhere.example/registrar"}
+    CERTIFY.forget()
+    r = c.post("/registrar/credentials/status", data=fields, follow_redirects=False)
+    assert "elsewhere" not in r.headers.get("location", ""), r.headers
+    assert FakeCertify.status_calls == [], FakeCertify.status_calls
 
 
 def test_the_status_route_needs_a_registrar() -> None:
@@ -493,7 +504,7 @@ def test_the_status_route_needs_a_registrar() -> None:
     CERTIFY.forget()
     r = TestClient(app).post("/registrar/credentials/status", follow_redirects=False,
                              data={"credential_id": "x", "action": "revoke", "status_list": LIST, "status_index": "1",
-                                  "status_purpose": "revocation", **SEARCH})
+                                  "status_purpose": "revocation", "return_to": "/registrar", **SEARCH})
     assert r.status_code == 303 and r.headers["location"] == "/registrar/login"
     assert FakeCertify.status_calls == []
 
@@ -545,6 +556,7 @@ def main() -> None:
     test_a_refused_status_call_shows_certifys_answer_says_nothing_changed_and_no_notice()
     test_an_unreachable_certify_says_the_change_did_not_happen_and_no_notice()
     test_an_action_other_than_revoke_or_restore_is_refused_and_no_status_call_is_sent()
+    test_the_status_route_returns_only_to_a_search_page_never_to_another_url()
     test_the_status_route_needs_a_registrar()
     test_the_api_search_needs_a_registrar_and_no_page_links_to_it()
     print("portal/test_search.py: all tests passed")

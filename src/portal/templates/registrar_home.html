@@ -137,6 +137,7 @@
             <input type="hidden" name="status_purpose" value="{{ vc.status.purpose }}">
             <input type="hidden" name="field" value="{{ field }}">
             <input type="hidden" name="value" value="{{ value }}">
+            <input type="hidden" name="return_to" value="{{ search_page }}">
             {% if page_from %}
             <input type="hidden" name="{{ page_from[0] }}" value="{{ page_from[1] }}">
             {% endif %}

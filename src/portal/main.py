@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable
+from enum import Enum
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -37,6 +38,13 @@ app = FastAPI(title="AIT Transcript VC Demo")
 @app.on_event("startup")
 def _startup() -> None:
     db.init_db()
+
+
+class SearchPage(str, Enum):
+    """The staff search pages. Revoke and restore return to the one their form came from, and to no other URL."""
+
+    LEDGER = "/registrar"
+    API = "/registrar/api-search"
 
 
 def _redirect(url: str, status_code: int = 303) -> RedirectResponse:
@@ -252,7 +260,8 @@ def _read_credentials(read: Callable[[], dict]) -> dict:
         return {"ledger_error": True}
 
 
-def _registrar_page(request: Request, field: str, value: str, older: str, newer: str, search: Callable[..., dict]):
+def _registrar_page(request: Request, page: SearchPage, field: str, value: str, older: str, newer: str,
+                    search: Callable[..., dict]):
     """The registrar's page: the request queue, and the staff search, which the search function fills."""
     if signed_out := _signed_out(request):
         return signed_out
@@ -263,6 +272,7 @@ def _registrar_page(request: Request, field: str, value: str, older: str, newer:
         "degree_by_id": {(s["id"], d["degreeId"]): d for s in students for d in fixtures.list_degrees(s)},
         "pending": req_workflow.list_pending(),
         "decided": req_workflow.list_decided(),
+        "search_page": page.value,
         "searchable_fields": SEARCHABLE_FIELDS,
         "field": field or SEARCHABLE_FIELDS[0],
         "value": value,
@@ -294,7 +304,7 @@ def _registrar_page(request: Request, field: str, value: str, older: str, newer:
 
 @app.get("/registrar", response_model=None)
 def registrar_home(request: Request, field: str = "", value: str = "", older: str = "", newer: str = ""):
-    return _registrar_page(request, field, value, older, newer, _ledger_search)
+    return _registrar_page(request, SearchPage.LEDGER, field, value, older, newer, _ledger_search)
 
 
 @app.get("/registrar/credentials", response_model=None)
@@ -327,7 +337,7 @@ def registrar_credentials(request: Request, credential_id: str = "", older: str 
 # lists every step.
 @app.get("/registrar/api-search", response_model=None)
 def registrar_api_search(request: Request, field: str = "", value: str = ""):
-    return _registrar_page(request, field, value, "", "", _api_search)
+    return _registrar_page(request, SearchPage.API, field, value, "", "", _api_search)
 
 
 @app.post("/registrar/credentials/status")
@@ -340,17 +350,18 @@ def registrar_set_status(
     status_purpose: str = Form(...),
     field: str = Form(...),
     value: str = Form(...),
+    return_to: SearchPage = Form(...),
     older: str = Form(""),
     newer: str = Form(""),
 ) -> RedirectResponse:
-    """Revoke or restore one credential, then return to the search and page the registrar was on."""
+    """Revoke or restore one credential, then return to the search page, search and page the registrar was on."""
     page = {name: key for name, key in (("older", older), ("newer", newer)) if key}
     search = {"field": field, "value": value, **page}
     if not auth.get_registrar_id(request):
         return _redirect("/registrar/login")
     if action not in ("revoke", "restore"):
         outcome = {"action_error": f"{action!r} isn't an action: revoke or restore. The change didn't happen."}
-        return _redirect("/registrar?" + urlencode({**search, **outcome}))
+        return _redirect(f"{return_to.value}?" + urlencode({**search, **outcome}))
     try:
         certify_client.set_status(credential_id, status_list, status_index, status_purpose, action == "revoke")
         outcome = {"notice": STATUS_NOTICE}
@@ -358,7 +369,7 @@ def registrar_set_status(
         outcome = {"action_error": f"Certify refused to {action} it: {exc}. The change didn't happen."}
     except certify_client.CertifyUnavailableError as exc:
         outcome = {"action_error": f"Couldn't reach Certify to {action} it: {exc}. The change didn't happen."}
-    return _redirect("/registrar?" + urlencode({**search, **outcome}))
+    return _redirect(f"{return_to.value}?" + urlencode({**search, **outcome}))
 
 
 @app.post("/registrar/requests/{student_id}/{degree_id}/approve")
