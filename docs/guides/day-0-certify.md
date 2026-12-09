@@ -524,11 +524,17 @@ docker compose exec certify sh -c "zcat /var/log/certify/certify.log.<date>.0.gz
 
 While Certify is down, read the volume through a container of Certify's image instead: `docker run --rm -v vc-stack_certify-logs_ait:/logs:ro --entrypoint ls ghcr.io/mosip-asia/ait-certify:<tag> -l /logs`.
 
-An issue writes lines like these (made-up student):
+An issue writes lines like these to `certify.log` (made-up student; `<time>` is UTC, `<trace>` the request's trace ID):
 
 ```
-... INFO 1 --- [...] i.mosip.certify.utils.LedgerUtils : Added processed value 'st120001' to indexed attributes under key 'tokenSub'
-... INFO 1 --- [...] ...DatabaseStatusListIndexProvider : Successfully claimed index 95081 for status list: <list ID>
+<time>  INFO 1 --- [certify] [http-nio-8090-exec-3] [<trace>] io.mosip.certify.utils.LedgerUtils       : Added processed value 'st120001' to indexed attributes under key 'tokenSub'
+<time>  INFO 1 --- [certify] [http-nio-8090-exec-3] [<trace>] i.m.c.s.DatabaseStatusListIndexProvider  : Successfully claimed index 59647 for status list: <list ID>
+```
+
+A revoke or restore writes one line to `access_log.<date>.log`:
+
+```
+<client> - - [09/Dec/2026:07:58:04 +0000] "POST /v1/certify/credentials/status HTTP/1.1" 200 424
 ```
 
 ### C. What each record can and can't say
