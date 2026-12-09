@@ -176,8 +176,75 @@ def test_every_credential_of_every_configuration_shows_in_one_table_newest_first
     assert FakeCertify.status_list_fetches == [LIST], FakeCertify.status_list_fetches  # once per page load
 
 
+def _many(count: int, ctype: str = TRANSCRIPT, prefix: str = "n") -> list[str]:
+    """count rows, one second apart, oldest first: ids n000, n001, ..., status index i."""
+    return [_values(f"{prefix}{i:03d}", ctype, f"2026-12-01 00:{i // 60:02d}:{i % 60:02d}", NARA, i)
+            for i in range(count)]
+
+
+def _link(html: str, name: str) -> dict[str, str] | None:
+    """The query of the page's Older or Newer link, or None when it has none."""
+    found = re.search(rf'<a href="{PAGE}\?([^"]*)">{name}</a>', html)
+    return dict(parse_qsl(found.group(1).replace("&amp;", "&"))) if found else None
+
+
+def test_an_empty_ledger_says_nothing_was_issued() -> None:
+    _ledger()
+    r = _registrar().get(PAGE)
+    assert r.status_code == 200, r.text
+    assert "No credential has been issued yet." in r.text, r.text
+    assert _ids(r.text) == [] and "<table" not in r.text
+    assert _link(r.text, "Older") is None and _link(r.text, "Newer") is None
+
+
+def test_exactly_100_credentials_are_one_page() -> None:
+    _ledger(*_many(100))
+    r = _registrar().get(PAGE)
+    assert len(_ids(r.text)) == 100
+    assert _link(r.text, "Older") is None and _link(r.text, "Newer") is None
+
+
+def test_101_credentials_page_by_key_both_ways() -> None:
+    _ledger(*_many(101))
+    c = _registrar()
+    first = c.get(PAGE)
+    assert _ids(first.text) == [f"n{i:03d}" for i in range(100, 0, -1)], _ids(first.text)[:3]
+    assert _link(first.text, "Newer") is None
+    second = c.get(PAGE, params=_link(first.text, "Older"))
+    assert _ids(second.text) == ["n000"], _ids(second.text)
+    assert _link(second.text, "Older") is None
+    back = c.get(PAGE, params=_link(second.text, "Newer"))
+    assert _ids(back.text) == _ids(first.text)
+    assert _link(back.text, "Newer") is None
+
+
+def test_a_credential_issued_between_pages_is_neither_repeated_nor_skipped() -> None:
+    _ledger(*_many(101))
+    c = _registrar()
+    first = c.get(PAGE)
+    pg.superuser_sql("INSERT INTO certify.ledger (credential_id, issuer_id, issuance_date, credential_type, "
+                     "indexed_attributes) VALUES ('https://ait.example/credential/late', 'x', '2026-12-09', "
+                     f"'{TRANSCRIPT}', '{json.dumps(NARA)}')")
+    second = c.get(PAGE, params=_link(first.text, "Older"))
+    assert _ids(second.text) == ["n000"], _ids(second.text)
+    newest = c.get(PAGE, params=_link(c.get(PAGE, params=_link(second.text, "Newer")).text, "Newer"))
+    assert _ids(newest.text) == ["late"], _ids(newest.text)  # the new one waits on the page before the first
+
+
+def test_a_broken_page_key_is_refused() -> None:
+    _ledger(*_many(3))
+    r = _registrar().get(PAGE, params={"older": "not-a-key"})
+    assert r.status_code == 400 and "That page link is broken" in r.text, r.text
+    assert _ids(r.text) == []
+
+
 def main() -> None:
     test_every_credential_of_every_configuration_shows_in_one_table_newest_first()
+    test_an_empty_ledger_says_nothing_was_issued()
+    test_exactly_100_credentials_are_one_page()
+    test_101_credentials_page_by_key_both_ways()
+    test_a_credential_issued_between_pages_is_neither_repeated_nor_skipped()
+    test_a_broken_page_key_is_refused()
     print("portal/test_all_credentials.py: all tests passed")
 
 
