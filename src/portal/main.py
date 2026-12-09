@@ -318,7 +318,8 @@ def registrar_credentials(request: Request, credential_id: str = "", older: str 
 
 
 # PR 30's staff search through Certify's API, kept for the revert: no page links here. To switch back, point
-# registrar_home at _api_search (docs/project/issuer-v0.1/configuration-contract.md lists the revert).
+# registrar_home at _api_search; docs/project/issuer-v0.1/configuration-contract.md, "Reverting to Certify's API",
+# lists every step.
 @app.get("/registrar/api-search", response_model=None)
 def registrar_api_search(request: Request, field: str = "", value: str = ""):
     return _registrar_page(request, field, value, "", "", _api_search)

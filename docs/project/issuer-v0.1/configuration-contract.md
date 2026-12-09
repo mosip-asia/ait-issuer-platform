@@ -80,6 +80,7 @@ Compose substitutes these from `vc-stack/.env` (written by `bootstrap.sh` with t
 |---|---|---|---|
 | `INSTALLATION` | every per-installation mount and env file | none, required | `ait` or `hackathon` |
 | `CERTIFY_PUBLIC_BASE_URL` | `certify` (domain URL, allowed audience) | `http://certify-nginx` | Certify's public base URL: the ingress's hostname (ask 1, [URLs](#urls-in-credentials-or-fetched-by-verifiers)) |
+| `CERTIFY_DB_PASSWORD` | `database`, where `scripts/deploy.sh` sets it on the Portal's role `certify_reader` ([The Portal's database role](#the-portals-database-role)) | `certify_reader_local` (`.env.example`) | a password of its own; required: `scripts/check-env.sh` fails the deploy without it |
 | `CERTIFY_DID` | `certify` (the properties' `did-url`: a credential's issuer, `did.json`'s id) | the seed's placeholder `did:key`, until `bootstrap.sh --did-refresh` writes the live one | nothing: `--did-refresh` writes it after every `compose up` |
 | `CERTIFY_RECORD_URL` | `certify` (the properties' `mosip.certify.adapter.record-url`, the record URL with `{sub}`), passed only when set | unset: the properties fall back to the Mock Adapter's, `http://adapter:8000/student/{sub}/transcript` (both installations) | the SIS Adapter's `.../student/{sub}/transcript` (issuer-dev sets it in `app.env`) |
 | `MOSIP_CERTIFY_GATEWAY_ENABLED` | `certify` (the plugin's switch, `mosip.certify.gateway.enabled`, over the properties' value), passed only when set | unset: the properties' `true`, the gate on | `false` for a run without the Gateway, with `MOSIP_CERTIFY_GATEWAY_URL=NO GATEWAY`; the no-Gateway forms set both whatever `.env` says |
@@ -134,6 +135,7 @@ The Issuer has no public service of its own. An ingress in front of it, `public-
 |---|---|---|---|---|
 | env | `POSTGRES_USER` | | shared | `postgres`, the superuser every service of the Issuer uses today |
 | env | `POSTGRES_PASSWORD` | | shared | Secret, committed test-only ([Fixtures to replace](#fixtures-to-replace)) |
+| env | `CERTIFY_DB_PASSWORD` | | environment | The password of the Portal's read-only role `certify_reader`, which `scripts/deploy.sh` sets from this container at every run ([The Portal's database role](#the-portals-database-role)) |
 | mount | `/docker-entrypoint-initdb.d/certify_init.sql` | `vc-stack/certify_init.sql` | shared | Certify's schema; runs on an empty data directory only |
 | mount | `/docker-entrypoint-initdb.d/certify_seed.sql` | `deploy/<name>/certify_seed.sql` | installation | The `credential_config` rows (templates, contexts, scopes); runs after `certify_init.sql`, on an empty data directory only |
 | mount | `/var/lib/postgresql/data` | `issuer-db` | shared | The named volume holding Certify's data, its signing key included (`certify.key_alias`, `certify.key_store`) |
@@ -214,6 +216,7 @@ Every committed value below is a local or CI fixture; a deployment replaces each
 | Fixture | Where it is read | Committed value |
 |---|---|---|
 | Postgres superuser password | `database` (`POSTGRES_PASSWORD`), Certify (`spring.datasource.password` in `certify-default.properties`) | `postgres` |
+| The Portal's database role's password | `database` and `demo-app` (`CERTIFY_DB_PASSWORD`, from `.env`) | `certify_reader_local` in `.env.example` |
 | Certify's keystore password | Certify, `mosip.kernel.keymanager.hsm.keystore-pass` in `certify-default.properties`, for the keystore in `vc-stack/data/CERTIFY_PKCS12/` (ask 2) | `local` |
 | Certify's Redis password | Certify, `spring.data.redis.password` in `certify-default.properties`, read only if the deployment scales Certify with Redis (`spring.cache.type=redis`); the committed `spring.cache.type=simple` never connects, and Compose runs no Redis | `redis` |
 | The `credential_config` seed | `installations/<name>/certify_seed.sql`: its context URLs are the local `http://host.docker.internal:9098/contexts/<type>/v1.json` and its issuer id a `did:key` that `bootstrap.sh` refreshes ([URLs](#urls-in-credentials-or-fetched-by-verifiers)) | Local URLs |
@@ -397,7 +400,7 @@ Everything the demo needs besides the Issuer, Verify and the Adapter: the stand-
 
 **Needs from the other deployments:**
 
-- **The Issuer's services**, by name on the shared Docker network: `certify-nginx` (the Portal's ledger-search, status-list, revoke and restore calls; Mimoto's metadata fetch; `public-gateway`'s `/.well-known/` route), `certify` (`public-gateway`'s `/v1/certify/` route), `vdr` (`/contexts/`) and, from Verify, `verify-service` (`/v1/verify/`). `public-gateway` starts only after those exist.
+- **The Issuer's services**, by name on the shared Docker network: `certify-nginx` (the Portal's issuer-metadata, status-list, revoke and restore calls and its student side's ledger search; Mimoto's metadata fetch; `public-gateway`'s `/.well-known/` route), `database` (the Portal's staff pages read Certify's ledger table as `certify_reader`, [The Portal's database role](#the-portals-database-role)), `certify` (`public-gateway`'s `/v1/certify/` route), `vdr` (`/contexts/`) and, from Verify, `verify-service` (`/v1/verify/`). `public-gateway` starts only after those exist.
 - **The Authorization Server**: `authorization-server.env`, the same five settings the Issuer reads, so Demo holds the same values (the stand-in's by default).
 - **URLs**: `CERTIFY_PUBLIC_BASE_URL`, read by the issuer-list render, and `INJI_VERIFY_URL`, the Verify UI's public URL, for the Portal's links.
 - **The Gateway token**: not needed.
@@ -430,6 +433,7 @@ Everything the demo needs besides the Issuer, Verify and the Adapter: the stand-
 | `KEYCLOAK_PUBLIC_BASE_URL` | `keycloak-server` (`--hostname-admin-url`), `keycloak`, `mimoto-service`; the stand-in value of `AUTH_SERVER_PUBLIC_URL` | `http://localhost:9080` | the stand-in Keycloak's browser-facing URL |
 | `INJI_WEB_URL` | `mimoto-service`, `inji-web`, `demo-app` | `http://localhost:4004` | test harness only |
 | `INJI_VERIFY_URL` | `demo-app` | `http://localhost:4007` | the Verify UI's public URL |
+| `CERTIFY_DB_PASSWORD` | `demo-app` | `certify_reader_local` (`.env.example`) | the same value the Issuer's `database` gets ([The Portal's database role](#the-portals-database-role)) |
 
 ### Authorization Server, as Demo reads it
 
@@ -537,16 +541,46 @@ The Portal. Its image already contains `src/portal/`; the source mounts and uvic
 | env | `AUTH_SERVER_TOKEN_ENDPOINT` | | environment | The issuer-list render, and the smoke's token request (`vc-stack/issue_and_verify.py` runs in this image) |
 | env | `AUTH_SERVER_PUBLIC_URL` | | environment | The sign-out link, and the issuer-list render (phone metadata) |
 | env | `AUTH_SERVER_WALLET_CLIENT_ID` | | environment | The sign-out link, and the issuer-list render |
-| env_file | `deploy/<name>/portal.env` | | installation | The Portal's own settings, the four below; values in [Per-installation settings](#per-installation-settings). None has a default: the Portal refuses to start without one, naming it |
+| env_file | `deploy/<name>/portal.env` | | installation | The Portal's own settings, the seven below; values in [Per-installation settings](#per-installation-settings). None has a default: the Portal refuses to start without one, naming it |
 | env | `PORTAL_TIME_ZONE` | | installation | The IANA time zone every Portal time shows in, labelled with the zone's abbreviation |
 | env | `PORTAL_SEARCHABLE_FIELDS` | | installation | The fields staff search issued credentials by, comma-separated, the first the page's default. They equal the names of the installation's `mosip.certify.indexed-mappings.*` properties, since Certify searches only those; `tests/test_installations.py` fails when they differ |
-| env | `CERTIFY_BASE_URL` | | installation | Certify's API through its nginx on Certify's network (`certify-network`, named `${COMPOSE_PROJECT_NAME}-certify-net`), which the Portal joins: `http://certify-nginx/v1/certify`. The issuer metadata, ledger search, status lists, and the revoke and restore call |
-| env | `CERTIFY_DID_URL` | | installation | Certify's DID document, where the Portal reads the issuer's `did:key` for ledger search: `http://certify-nginx/.well-known/did.json` |
+| env | `CERTIFY_BASE_URL` | | installation | Certify's API through its nginx on Certify's network (`certify-network`, named `${COMPOSE_PROJECT_NAME}-certify-net`), which the Portal joins: `http://certify-nginx/v1/certify`. The issuer metadata, status lists, the revoke and restore call, and the student side's ledger search |
+| env | `CERTIFY_DID_URL` | | installation | Certify's DID document, where the Portal reads the issuer's `did:key` for the student side's ledger search: `http://certify-nginx/.well-known/did.json` |
+| env | `CERTIFY_DB_HOST` | | installation | Certify's database, by its name on Certify's network: `database` (port 5432). The staff pages read the ledger table there ([The Portal's database role](#the-portals-database-role)) |
+| env | `CERTIFY_DB_NAME` | | installation | `inji_certify` |
+| env | `CERTIFY_DB_USER` | | installation | `certify_reader`, the role `scripts/deploy.sh` creates |
+| env | `CERTIFY_DB_PASSWORD` | | environment | That role's password, from `.env`, the same value the `database` container gets. Not in `portal.env`. The Portal refuses to start without it, naming it |
 | mount | `/demo/src/portal` | `src/portal` | shared | Development only |
 | mount | `/demo/scripts` | `scripts` | shared | Development only |
 | mount | `/demo/vc-stack/config` | `vc-stack/config` | shared | Render output (phone-only files) |
 | mount | `/demo/deploy` | `deploy` | shared | Render output (`mimoto-issuers-config.json`) |
 | port | `4100:4100` | | shared | Public: the Portal |
+
+#### The Portal's database role
+
+The Portal's staff pages, the search on `/registrar` and the "All credentials" page at `/registrar/credentials`, read Certify's `certify.ledger` table directly, as the role `certify_reader`. Everything else the Portal reads from Certify goes through Certify's API at `CERTIFY_BASE_URL`: the issuer metadata, the status lists, the revoke and restore call, and the student side's ledger search.
+
+- **The role and its grants.** `deploy/base/certify_reader.sql` creates `certify_reader` when it is missing, then, on every run, sets `LOGIN` with the password `CERTIFY_DB_PASSWORD` and these grants: `CONNECT` on `inji_certify`, `USAGE` on schema `certify`, and `SELECT` on six columns of `certify.ledger` only (`id`, `credential_id`, `issuance_date`, `credential_type`, `indexed_attributes`, `credential_status_details`), after taking back any other right on that table. It also revokes `TEMP` on `inji_certify` from `PUBLIC`. Two Postgres defaults stay: `PUBLIC`'s `CONNECT` on the server's other databases, and every role's reads of the system catalogs.
+- **The deploy step.** `scripts/deploy.sh` runs that file on every run, after it starts the services: it waits for `database` to be healthy (`docker compose up -d --wait database`, which needs Compose 2.1 or newer), then pipes the file into `psql` in that container as `POSTGRES_USER`, and logs `certify_reader is up to date.` A fresh database, an existing one and a changed password all end the same way. A missing or empty `CERTIFY_DB_PASSWORD` stops the deploy at its first step, before any container is touched: `scripts/check-env.sh` lists it as critical and names it. The role isn't created by `docker-entrypoint-initdb.d`, which runs on an empty data directory only.
+- **The role check.** `scripts/reader-role-check.sh` connects to `inji_certify` as `certify_reader`, with the password the `database` container got, by the database's name on Certify's network (the image trusts its socket and `127.0.0.1` without a password, so only that path checks it). It prints a `PASS` or `FAIL` line for each of these, then `RESULT PASS` or `RESULT FAIL` and exits 0 or 1: `current_user` is `certify_reader`; `SELECT` of the six columns works; `SELECT` of `certify.credential_config` is refused; `INSERT` into `certify.ledger` is refused; `CREATE TEMP TABLE` is refused. `scripts/reader-role-check.sh psql` runs the same checks with the `psql` on `PATH`, `PGHOST` and `PGPORT` choosing the server and `CERTIFY_DB_PASSWORD` from the environment, as CI does.
+- **The Portal's side.** The four `CERTIFY_DB_*` settings above; without one, the Portal refuses to start, naming it. It connects with a 5-second connect timeout and a 10-second statement timeout. When the table can't be read, the staff page says "The credential list can't be read right now", with the database's error in brackets, and the request queue on `/registrar` still shows.
+- **Who can reach it.** The "All credentials" page lists every issued credential with the Installation's searchable fields (for `ait`, the student's `tokenSub`, `registrationNo` and `fullName` among them) to anyone who picks a registrar persona, which has no password. Thas accepts this only with the Portal kept off any public address until the real sign-in (issuer-v0.1 ticket 17).
+
+#### Reverting to Certify's API
+
+If the Portal loses database access, the staff search goes back to PR 30's search through Certify's API. That search is still in the code, at `GET /registrar/api-search`, behind the same registrar sign-in, linked from no page, and `src/portal/test_search.py` tests it there. The revert is one code change:
+
+1. **Point the staff search back at the API.** In `src/portal/main.py`, `registrar_home` passes `_api_search` to `_registrar_page` instead of `_ledger_search`, and `_ledger_search` goes. The search then matches the exact value, with one table per configuration and no paging, and the page says so. `src/portal/test_ledger_search.py` goes, and `test_search.py`'s searches point at `/registrar` again.
+2. **Remove the "All" page.** `registrar_credentials` in `src/portal/main.py`, `src/portal/templates/registrar_credentials.html`, the "All credentials" entry in `registrar_nav` in `src/portal/templates/_macros.html`, and `src/portal/test_all_credentials.py`. `_read_credentials` and the macros stay: the search uses them.
+3. **Remove the database settings and their start-up check.** `LEDGER_DATABASE` in `src/portal/main.py`, the three `CERTIFY_DB_*` lines of both `portal.env` files, `CERTIFY_DB_PASSWORD` in `compose.mock.yaml`'s `demo-app`, the reader-role test in `tests/test_installations.py`, and the settings the Portal's test files set. `src/portal/ledger.py` and `src/portal/ledger_test_db.py` go once nothing imports them.
+4. **Drop the deploy step's role.** Step 5b of `scripts/deploy.sh`, `deploy/base/certify_reader.sql`, `scripts/reader-role-check.sh`, `src/portal/test_reader_role.py`, CI's `postgres` service, and `CERTIFY_DB_PASSWORD` in `.env.example`, `scripts/check-env.sh` and `compose.database.yaml`. On each database that has the role, drop it once:
+
+   ```bash
+   docker compose exec -T database sh -c \
+     'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d inji_certify -c "DROP OWNED BY certify_reader" -c "DROP ROLE certify_reader"'
+   ```
+
+   Each CI host-test list (`.github/workflows/ci.yml` and the repo `CLAUDE.md`) loses the test files removed above.
 
 ### Fixtures to replace
 
@@ -584,6 +618,7 @@ The values in `installations/<name>/`, which every deployment above mounts; each
 | The Portal's time zone (`portal.env`, `PORTAL_TIME_ZONE`) | `Asia/Bangkok` | `Asia/Bangkok` |
 | The Portal's searchable fields (`portal.env`, `PORTAL_SEARCHABLE_FIELDS`) | `tokenSub,registrationNo,fullName,academicProgram,tokenClientId` | `tokenSub,teamId,tokenClientId` |
 | The Portal's Certify URLs (`portal.env`, `CERTIFY_BASE_URL`, `CERTIFY_DID_URL`) | `http://certify-nginx/v1/certify`, `http://certify-nginx/.well-known/did.json` | the same |
+| The Portal's database settings (`portal.env`, `CERTIFY_DB_HOST`, `CERTIFY_DB_NAME`, `CERTIFY_DB_USER`; the password is `CERTIFY_DB_PASSWORD` in `.env`) | `database`, `inji_certify`, `certify_reader` | the same |
 
 ## URLs in credentials or fetched by verifiers
 
