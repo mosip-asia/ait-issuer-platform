@@ -14,10 +14,11 @@ import os
 import subprocess
 from pathlib import Path
 
+from portal.ledger import DATABASE, READER
+
 REPO = Path(__file__).resolve().parents[2]
 INIT_SQL = REPO / "deploy" / "base" / "certify_init.sql"
 READER_SQL = REPO / "deploy" / "base" / "certify_reader.sql"
-DATABASE, READER = "inji_certify", "certify_reader"
 # A made-up password for the reader role.
 READER_PASSWORD = "reader-test-password"
 
