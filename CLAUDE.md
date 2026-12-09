@@ -76,6 +76,7 @@ python3 tests/test_inji_web_vc_readiness.py
 .venv/bin/python src/portal/test_requests.py
 .venv/bin/python src/portal/test_time_zone.py
 .venv/bin/python src/portal/test_search.py
+.venv/bin/python src/portal/test_reader_role.py   # needs psql and a throwaway Postgres superuser: PGHOST, PGPORT, PGUSER, PGPASSWORD
 python3 tests/test_print_check.py
 python3 tests/test_revoke_check.py
 .venv/bin/python src/gateway/tests/test_credential_types.py
