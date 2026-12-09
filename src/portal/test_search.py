@@ -1,4 +1,5 @@
-"""Staff search issued credentials through Certify's API. Run: python3 portal/test_search.py
+"""PR 30's staff search through Certify's API, kept dormant at /registrar/api-search for the revert: no page links
+to it. Run: python3 portal/test_search.py
 
 One fake Certify answers at its HTTP boundary, the way Certify 0.14 answers the Portal: the issuer metadata, the DID
 document, ledger search and the public status lists. The zone is Asia/Tokyo, not an Installation's Asia/Bangkok, so no
@@ -49,6 +50,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from portal import db, fixtures  # noqa: E402
 from portal.main import app  # noqa: E402
 
+API_SEARCH = "/registrar/api-search"
 KEY = "z6MkfakeIssuerKey"
 ISSUER = f"did:key:{KEY}"
 LIST = "5c1d0e7a-0000-4000-8000-000000000001"
@@ -216,7 +218,7 @@ def _state(table: str, cid: str) -> str:
 
 def test_a_search_shows_one_table_per_configuration_with_its_rows_and_states() -> None:
     c = _registrar()
-    r = c.get("/registrar", params={"field": "tokenSub", "value": "st900001"})
+    r = c.get(API_SEARCH, params={"field": "tokenSub", "value": "st900001"})
     assert r.status_code == 200, r.text
     tables = _tables(r.text)
     assert list(tables) == ["AIT Transcript", "Example Badge"], list(tables)
@@ -231,7 +233,7 @@ def test_a_search_shows_one_table_per_configuration_with_its_rows_and_states() -
 
 def test_each_configurations_type_string_the_issuer_and_the_field_and_value_reach_the_ledger_search() -> None:
     c = _registrar()
-    c.get("/registrar", params={"field": "registrationNo", "value": "st900001"})
+    c.get(API_SEARCH, params={"field": "registrationNo", "value": "st900001"})
     assert FakeCertify.searches == [
         {"issuerId": ISSUER, "credentialType": "AitTranscriptCredential,VerifiableCredential",
          "indexedAttributesEquals": {"registrationNo": "st900001"}},
@@ -242,15 +244,15 @@ def test_each_configurations_type_string_the_issuer_and_the_field_and_value_reac
 
 def test_each_status_list_is_fetched_once_per_page_load() -> None:
     c = _registrar()
-    c.get("/registrar", params={"field": "tokenSub", "value": "st900001"})
+    c.get(API_SEARCH, params={"field": "tokenSub", "value": "st900001"})
     assert FakeCertify.status_list_fetches == [LIST], FakeCertify.status_list_fetches
-    c.get("/registrar", params={"field": "tokenSub", "value": "st900001"})
+    c.get(API_SEARCH, params={"field": "tokenSub", "value": "st900001"})
     assert FakeCertify.status_list_fetches == [LIST, LIST], FakeCertify.status_list_fetches
 
 
 def test_a_field_not_in_the_setting_is_refused_and_no_search_is_sent() -> None:
     c = _registrar()
-    r = c.get("/registrar", params={"field": "fullName", "value": "Nara"})
+    r = c.get(API_SEARCH, params={"field": "fullName", "value": "Nara"})
     assert r.status_code == 400
     assert "isn&#39;t a searchable field" in r.text or "isn't a searchable field" in r.text, r.text
     assert FakeCertify.searches == []
@@ -258,7 +260,7 @@ def test_a_field_not_in_the_setting_is_refused_and_no_search_is_sent() -> None:
 
 def test_an_empty_result_says_found_nothing() -> None:
     c = _registrar()
-    r = c.get("/registrar", params={"field": "tokenSub", "value": "st999999"})
+    r = c.get(API_SEARCH, params={"field": "tokenSub", "value": "st999999"})
     assert r.status_code == 200
     assert list(_tables(r.text)) == ["AIT Transcript", "Example Badge"]
     assert r.text.count("Found nothing") == 2, r.text
@@ -270,7 +272,7 @@ def test_an_unreachable_certify_says_so_and_not_found_nothing() -> None:
     c = _registrar()
     CERTIFY.down()
     try:
-        r = c.get("/registrar", params={"field": "tokenSub", "value": "st900001"})
+        r = c.get(API_SEARCH, params={"field": "tokenSub", "value": "st900001"})
     finally:
         CERTIFY.up()
     assert r.status_code == 200
@@ -282,7 +284,7 @@ def test_an_unreachable_certify_says_so_and_not_found_nothing() -> None:
 def test_a_search_certify_answers_with_an_error_shows_its_answer_and_not_that_it_cant_be_reached() -> None:
     c = _registrar()
     FakeCertify.search_answer = (500, {"errors": [{"errorCode": "unknown_error_xyz"}]})
-    r = c.get("/registrar", params=SEARCH)
+    r = c.get(API_SEARCH, params=SEARCH)
     assert r.status_code == 200
     assert "unknown_error_xyz" in r.text and "HTTP 500" in r.text, r.text
     assert "reach Certify" not in r.text, r.text
@@ -321,7 +323,7 @@ def test_a_certify_that_publishes_no_ldp_vc_configuration_is_named_and_nothing_i
     published = METADATA["credential_configurations_supported"]
     METADATA["credential_configurations_supported"] = {"example-sd-jwt": published["example-sd-jwt"]}
     try:
-        r = c.get("/registrar", params=SEARCH)
+        r = c.get(API_SEARCH, params=SEARCH)
     finally:
         METADATA["credential_configurations_supported"] = published
     assert r.status_code == 200
@@ -332,7 +334,7 @@ def test_a_certify_that_publishes_no_ldp_vc_configuration_is_named_and_nothing_i
 
 def test_issue_dates_render_in_the_configured_zone() -> None:
     c = _registrar()
-    r = c.get("/registrar", params={"field": "tokenSub", "value": "st900001"})
+    r = c.get(API_SEARCH, params={"field": "tokenSub", "value": "st900001"})
     transcript = _tables(r.text)["AIT Transcript"]
     # The ledger's 2026-12-02T08:03:58.642 has no zone: Certify stores UTC. Tokyo is UTC+9.
     row = transcript.split("aaaa1111", 1)[1].split("</tr>", 1)[0]
@@ -344,7 +346,7 @@ def test_issue_dates_render_in_the_configured_zone() -> None:
 
 def test_each_issue_date_carries_its_utc_value_for_sorting_and_the_page_has_a_credential_id_filter() -> None:
     c = _registrar()
-    r = c.get("/registrar", params={"field": "tokenSub", "value": "st900001"})
+    r = c.get(API_SEARCH, params={"field": "tokenSub", "value": "st900001"})
     tables = _tables(r.text)
     # The displayed text is Tokyo time with a zone label; the sort value is the ledger's UTC instant.
     assert 'data-sort="2026-12-02T08:03:58.642+00:00"' in _row_html(tables["AIT Transcript"], "aaaa1111")
@@ -376,7 +378,7 @@ def _offers(table: str, cid: str) -> list[str]:
 
 def test_an_active_row_offers_revoke_a_revoked_row_restore_and_a_not_revocable_row_neither() -> None:
     c = _registrar()
-    r = c.get("/registrar", params=SEARCH)
+    r = c.get(API_SEARCH, params=SEARCH)
     transcript, badge = _tables(r.text)["AIT Transcript"], _tables(r.text)["Example Badge"]
     assert _offers(transcript, "bbbb2222") == ["revoke"]
     assert _offers(transcript, "aaaa1111") == ["restore"]
@@ -388,7 +390,7 @@ def test_an_active_row_offers_revoke_a_revoked_row_restore_and_a_not_revocable_r
 
 
 def _act(c: TestClient, cid: str, action: str):
-    page = c.get("/registrar", params=SEARCH).text
+    page = c.get(API_SEARCH, params=SEARCH).text
     CERTIFY.forget()
     fields = _action_form(page, cid, action)
     return c.post("/registrar/credentials/status", data=fields, follow_redirects=False)
@@ -431,7 +433,7 @@ def test_the_status_call_names_the_credentials_status_list_entry() -> None:
 
 def test_a_refused_status_call_shows_certifys_answer_says_nothing_changed_and_no_notice() -> None:
     c = _registrar()
-    page = c.get("/registrar", params=SEARCH).text
+    page = c.get(API_SEARCH, params=SEARCH).text
     fields = _action_form(page, "bbbb2222", "revoke")
     FakeCertify.status_answer = (400, {"errors": [{"errorCode": "credential_already_revoked_xyz"}]})
     r = c.post("/registrar/credentials/status", data=fields, follow_redirects=False)
@@ -444,7 +446,7 @@ def test_a_refused_status_call_shows_certifys_answer_says_nothing_changed_and_no
 
 def test_an_unreachable_certify_says_the_change_did_not_happen_and_no_notice() -> None:
     c = _registrar()
-    page = c.get("/registrar", params=SEARCH).text
+    page = c.get(API_SEARCH, params=SEARCH).text
     fields = _action_form(page, "bbbb2222", "revoke")
     CERTIFY.down()
     try:
@@ -458,7 +460,7 @@ def test_an_unreachable_certify_says_the_change_did_not_happen_and_no_notice() -
 
 def test_an_action_other_than_revoke_or_restore_is_refused_and_no_status_call_is_sent() -> None:
     c = _registrar()
-    page = c.get("/registrar", params=SEARCH).text
+    page = c.get(API_SEARCH, params=SEARCH).text
     fields = {**_action_form(page, "bbbb2222", "revoke"), "action": "delete"}
     CERTIFY.forget()
     r = c.post("/registrar/credentials/status", data=fields, follow_redirects=False)
@@ -466,6 +468,17 @@ def test_an_action_other_than_revoke_or_restore_is_refused_and_no_status_call_is
     back = c.get(r.headers["location"])
     assert "didn&#39;t happen" in back.text or "didn't happen" in back.text, back.text
     assert "0 to 60 seconds" not in back.text
+
+
+def test_the_api_search_needs_a_registrar_and_no_page_links_to_it() -> None:
+    db.reset_db()
+    CERTIFY.forget()
+    r = TestClient(app).get(API_SEARCH, params=SEARCH, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/registrar/login"
+    assert FakeCertify.searches == []
+    c = _registrar()
+    for page in ("/registrar", API_SEARCH):
+        assert API_SEARCH not in c.get(page, params=SEARCH).text, page
 
 
 def test_the_status_route_needs_a_registrar() -> None:
@@ -526,6 +539,7 @@ def main() -> None:
     test_an_unreachable_certify_says_the_change_did_not_happen_and_no_notice()
     test_an_action_other_than_revoke_or_restore_is_refused_and_no_status_call_is_sent()
     test_the_status_route_needs_a_registrar()
+    test_the_api_search_needs_a_registrar_and_no_page_links_to_it()
     print("portal/test_search.py: all tests passed")
 
 

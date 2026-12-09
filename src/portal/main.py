@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -193,8 +194,16 @@ def registrar_login_post(
     return response
 
 
-@app.get("/registrar", response_model=None)
-def registrar_home(request: Request, field: str = "", value: str = ""):
+def _api_search(field: str, value: str) -> dict:
+    """PR 30's staff search through Certify's ledger-search API: one exact-value search per configuration, so every
+    configuration gets a table, empty or not."""
+    configurations = certify_client.credential_configurations()
+    rows = [row for c in configurations for row in certify_client.search_rows(c, field, value)]
+    return {"results": credentials.tables(rows, [c["name"] for c in configurations]), "rows": rows, "exact": True}
+
+
+def _registrar_page(request: Request, field: str, value: str, search: Callable[[str, str], dict]):
+    """The registrar's page: the request queue, and the staff search, which the search function fills."""
     registrar_id = auth.get_registrar_id(request)
     if not registrar_id:
         return _redirect("/registrar/login")
@@ -203,55 +212,50 @@ def registrar_home(request: Request, field: str = "", value: str = ""):
         auth.clear_registrar_session(response)
         return response
     students = fixtures.list_students()
-    pending = req_workflow.list_pending()
-    decided = req_workflow.list_decided()
-    student_by_id = {s["id"]: s for s in students}
-    degree_by_id = {
-        (s["id"], d["degreeId"]): d for s in students for d in fixtures.list_degrees(s)
-    }
-
     value = value.strip()
-    search_error = None
-    certify_error = None
-    certify_refused = None
-    results = None
-    states = {}
+    context = {
+        "student_by_id": {s["id"]: s for s in students},
+        "degree_by_id": {(s["id"], d["degreeId"]): d for s in students for d in fixtures.list_degrees(s)},
+        "pending": req_workflow.list_pending(),
+        "decided": req_workflow.list_decided(),
+        "searchable_fields": SEARCHABLE_FIELDS,
+        "field": field or SEARCHABLE_FIELDS[0],
+        "value": value,
+        "results": None,
+        "states": {},
+        "exact": False,
+        "search_error": None,
+        "certify_error": None,
+        "certify_refused": None,
+        "action_error": request.query_params.get("action_error"),
+        "notice": request.query_params.get("notice"),
+    }
     if field and field not in SEARCHABLE_FIELDS:
-        search_error = f"{field!r} isn't a searchable field. Choose one from the list."
+        context["search_error"] = f"{field!r} isn't a searchable field. Choose one from the list."
     elif field and value:
         try:
-            configurations = certify_client.credential_configurations()
-            rows = [row for c in configurations for row in certify_client.search_rows(c, field, value)]
-            results = credentials.tables(rows, [c["name"] for c in configurations])
-            states = certify_client.states(row.status for row in rows)
+            found = search(field, value)
+            states = certify_client.states(row.status for row in found["rows"])
+            context.update(found, states=states)
         except certify_client.CertifyUnavailableError as exc:
-            certify_error = str(exc)
-            results = None
+            context["certify_error"] = str(exc)
         except certify_client.CertifyRefusedError as exc:
-            certify_refused = str(exc)
-            results = None
+            context["certify_refused"] = str(exc)
+    return TEMPLATES.TemplateResponse(request, "registrar_home.html", context,
+                                      status_code=400 if context["search_error"] else 200)
 
-    return TEMPLATES.TemplateResponse(
-        request,
-        "registrar_home.html",
-        {
-            "student_by_id": student_by_id,
-            "degree_by_id": degree_by_id,
-            "pending": pending,
-            "decided": decided,
-            "searchable_fields": SEARCHABLE_FIELDS,
-            "field": field or SEARCHABLE_FIELDS[0],
-            "value": value,
-            "results": results,
-            "states": states,
-            "search_error": search_error,
-            "certify_error": certify_error,
-            "certify_refused": certify_refused,
-            "action_error": request.query_params.get("action_error"),
-            "notice": request.query_params.get("notice"),
-        },
-        status_code=400 if search_error else 200,
-    )
+
+@app.get("/registrar", response_model=None)
+def registrar_home(request: Request, field: str = "", value: str = ""):
+    return _registrar_page(request, field, value, _api_search)
+
+
+# PR 30's staff search through Certify's API, kept for the revert: no page links here. To switch back, point
+# registrar_home at _api_search
+# (docs/project/issuer-v0.1/configuration-contract.md lists the revert).
+@app.get("/registrar/api-search", response_model=None)
+def registrar_api_search(request: Request, field: str = "", value: str = ""):
+    return _registrar_page(request, field, value, _api_search)
 
 
 @app.post("/registrar/credentials/status")

@@ -76,7 +76,11 @@
     <input type="text" name="value" value="{{ value }}" required>
     <button type="submit" class="btn btn-small">Search</button>
   </form>
+  {% if exact %}
   <p class="subtitle">The search matches the exact value: no partial or case-insensitive matches.</p>
+  {% else %}
+  <p class="subtitle">The search finds the value anywhere in the field, in any case.</p>
+  {% endif %}
   {% if search_error %}
   <p class="error">{{ search_error }}</p>
   {% endif %}
