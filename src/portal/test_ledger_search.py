@@ -197,7 +197,12 @@ def test_finding_nothing_says_so() -> None:
     assert "can't be read" not in r.text and _tables(r.text) == {}
 
 
-def test_an_unreadable_database_says_so_and_the_request_queue_still_renders() -> None:
+def _errors(html: str) -> list[str]:
+    """The text of each error the page shows."""
+    return [" ".join(e.split()) for e in re.findall(r'<p class="error">(.*?)</p>', html, re.S)]
+
+
+def test_an_unreadable_database_shows_only_the_fixed_message_and_the_request_queue_still_renders() -> None:
     ledger(values("nara-1", TRANSCRIPT, "2026-12-02 00:00:00", NARA, 7))
     c = registrar()
     student = fixtures.list_students()[1]
@@ -207,7 +212,8 @@ def test_an_unreadable_database_says_so_and_the_request_queue_still_renders() ->
     with database_down():
         r = _search(c, "st900001")
     assert r.status_code == 200
-    assert r.text.count("The credential list can't be read right now") == 1, r.text
+    assert _errors(r.text) == ["The credential list can't be read right now, so nothing was searched. This doesn't "
+                               "mean the student has no credentials. Try again in a minute."], _errors(r.text)
     assert "Found nothing" not in r.text and "reach Certify" not in r.text
     assert "Pending (1)" in r.text and student["id"] in r.text, r.text
 
@@ -262,7 +268,7 @@ def main() -> None:
     test_issue_dates_render_in_the_configured_zone_and_sort_by_their_utc_instant()
     test_a_row_of_a_type_no_configuration_has_shows_as_an_unknown_configuration_with_its_type()
     test_finding_nothing_says_so()
-    test_an_unreadable_database_says_so_and_the_request_queue_still_renders()
+    test_an_unreadable_database_shows_only_the_fixed_message_and_the_request_queue_still_renders()
     test_a_field_not_in_the_setting_is_refused_without_reading_the_database()
     test_revoke_and_restore_from_a_search_row_send_the_ledgers_status_entry_and_return_to_the_same_page()
     print("portal/test_ledger_search.py: all tests passed")

@@ -148,13 +148,15 @@ def test_a_row_of_a_type_no_configuration_has_shows_as_an_unknown_configuration_
     assert _cells(r.text, "known")[0] == "AIT Transcript"
 
 
-def test_an_unreadable_database_says_so_and_not_that_nothing_was_issued() -> None:
+def test_an_unreadable_database_shows_only_the_fixed_message_and_not_that_nothing_was_issued() -> None:
     ledger(values("nara-1", TRANSCRIPT, "2026-12-02 00:00:00", NARA, 7))
     c = registrar()
     with database_down():
         r = c.get(PAGE)
     assert r.status_code == 200
-    assert r.text.count("The credential list can't be read right now") == 1, r.text
+    errors = [" ".join(e.split()) for e in re.findall(r'<p class="error">(.*?)</p>', r.text, re.S)]
+    assert errors == ["The credential list can't be read right now, so nothing is listed. This doesn't mean "
+                      "nothing was issued. Try again in a minute."], errors  # no driver text: host, role
     assert "No credential has been issued" not in r.text and "Found nothing" not in r.text
     assert "reach Certify" not in r.text and ids(r.text) == []
 
@@ -195,7 +197,7 @@ def main() -> None:
     test_the_credential_id_search_covers_the_whole_table_in_any_case()
     test_the_credential_id_search_pages_by_key_and_keeps_the_search()
     test_a_row_of_a_type_no_configuration_has_shows_as_an_unknown_configuration_with_its_type()
-    test_an_unreadable_database_says_so_and_not_that_nothing_was_issued()
+    test_an_unreadable_database_shows_only_the_fixed_message_and_not_that_nothing_was_issued()
     test_certify_down_says_so_and_not_that_nothing_was_issued()
     test_the_page_needs_the_registrar_sign_in_and_the_staff_navigation_links_it()
     print("portal/test_all_credentials.py: all tests passed")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -19,6 +20,8 @@ SEARCHABLE_FIELDS = certify_client.searchable_fields(os.environ.get(certify_clie
 for _setting in certify_client.URL_SETTINGS:
     certify_client.required_url(_setting, os.environ.get(_setting))
 LEDGER_DATABASE = ledger.connection_settings(os.environ)
+
+LOG = logging.getLogger(__name__)
 
 STATUS_NOTICE = "The change reaches Verifiers at the next minute mark, 0 to 60 seconds from now."
 
@@ -244,7 +247,9 @@ def _read_credentials(read: Callable[[], dict]) -> dict:
     except certify_client.CertifyRefusedError as exc:
         return {"certify_refused": str(exc)}
     except ledger.LedgerUnavailableError as exc:
-        return {"ledger_error": str(exc)}
+        # Staff see only the fixed message: the driver's text names the database host and role.
+        LOG.warning("The ledger table can't be read: %s", exc)
+        return {"ledger_error": True}
 
 
 def _registrar_page(request: Request, field: str, value: str, older: str, newer: str, search: Callable[..., dict]):
@@ -270,7 +275,7 @@ def _registrar_page(request: Request, field: str, value: str, older: str, newer:
         "page_from": ("older", older) if older else ("newer", newer) if newer else None,
         "exact": False,
         "search_error": None,
-        "ledger_error": None,
+        "ledger_error": False,
         "certify_error": None,
         "certify_refused": None,
         "action_error": request.query_params.get("action_error"),
@@ -300,7 +305,7 @@ def registrar_credentials(request: Request, credential_id: str = "", older: str 
         return signed_out
     credential_id = credential_id.strip()
     context = {"searchable_fields": SEARCHABLE_FIELDS, "credential_id": credential_id, "rows": [], "states": {},
-               "older": None, "newer": None, "page_error": None, "ledger_error": None, "certify_error": None,
+               "older": None, "newer": None, "page_error": None, "ledger_error": False, "certify_error": None,
                "certify_refused": None}
     keys = _page_keys(older, newer)
     if keys is None:

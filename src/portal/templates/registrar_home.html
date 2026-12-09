@@ -92,7 +92,7 @@
   <p class="error">Certify answered the search with an error, so nothing is listed. This doesn't mean the student has no credentials. Certify's answer: {{ certify_refused }}</p>
   {% endif %}
   {% if ledger_error %}
-  <p class="error">The credential list can't be read right now, so nothing was searched. This doesn't mean the student has no credentials. Try again in a minute. ({{ ledger_error }})</p>
+  <p class="error">The credential list can't be read right now, so nothing was searched. This doesn't mean the student has no credentials. Try again in a minute.</p>
   {% endif %}
   {% if exact and results == [] %}
   <p class="error">Certify publishes no ldp_vc credential configuration, so there is nothing to search.</p>
