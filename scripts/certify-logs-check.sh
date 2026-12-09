@@ -29,13 +29,13 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 env_value() { { grep -E "^$1=" .env || true; } | tail -1 | cut -d= -f2- | tr -d '\r"'; }
 [ -f .env ] || { echo "FAIL setup: no .env: bring the stack up first (scripts/deploy.sh)" >&2; exit 1; }
-for key in INSTALLATION COMPOSE_PROJECT_NAME COMPOSE_FILE; do
+for key in INSTALLATION COMPOSE_PROJECT_NAME COMPOSE_FILE CERTIFY_PUBLIC_BASE_URL; do
   [ -n "$(env_value "$key")" ] || { echo "FAIL setup: $key is not set in .env" >&2; exit 1; }
 done
 ISSUE=0
 case "${1:-}" in --issue) ISSUE=1 ;; "") ;; *) echo "usage: $0 [--issue]" >&2; exit 2 ;; esac
 INSTALLATION=$(env_value INSTALLATION)
-CERTIFY=$(env_value CERTIFY_PUBLIC_BASE_URL); CERTIFY=${CERTIFY:-http://issuer.localhost}; CERTIFY=${CERTIFY%/}
+CERTIFY=$(env_value CERTIFY_PUBLIC_BASE_URL); CERTIFY=${CERTIFY%/}
 API=$CERTIFY/v1/certify
 VOLUME=$(env_value COMPOSE_PROJECT_NAME)_certify-logs_$INSTALLATION
 LOG_DIR=/var/log/certify  # certify-default.properties and compose.certify.yaml
@@ -46,11 +46,6 @@ pass() { echo "PASS $*"; }
 fail() { echo "FAIL $*"; FAILED=1; }
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-
-# The start marker: a line counts when its time is after this second. The check waits out the second it started in.
-MARK=$(date -u +%s)
-sleep 1.1
-echo "start marker: $(date -u -d "@$MARK" +%Y-%m-%dT%H:%M:%SZ); only lines stamped after it count"
 
 certify_container() { compose ps -q certify; }
 # The volume's files, copied out through a container that mounts the volume by name, not through Certify's mount.
@@ -67,7 +62,7 @@ from datetime import datetime
 from pathlib import Path
 folder, kind, mark = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3])
 if kind == "app":   # Spring Boot's pattern: 2026-12-09T05:45:34.304Z
-    files, stamp, fmt = ["certify.log"], re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)"), None
+    files, stamp = ["certify.log"], re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)"), None
 else:               # Tomcat's common pattern: [09/Dec/2026:05:45:34 +0000]
     files, stamp = sorted(p.name for p in folder.glob("access_log*")), re.compile(r"\[(\d\d/\w{3}/\d{4}:\d\d:\d\d:\d\d) ([+-]\d{4})\]")
 for name in files:
@@ -88,6 +83,9 @@ PY
 }
 count() { grep -c -F -- "$1" "$2" || true; }  # count <fixed text> <file>
 files_of() { cut -f1 "$1" | sort -u | tr '\n' ' '; }
+take() {  # take <n>: snapshot n, and its new application-log and access-log lines in $WORK/app<n> and $WORK/access<n>
+  snapshot "$WORK/s$1"; new_lines "$WORK/s$1" app > "$WORK/app$1"; new_lines "$WORK/s$1" access > "$WORK/access$1"
+}
 
 wait_certify() {  # Certify answers its issuer metadata: it is up. Health can't tell, as it asks for authentication.
   local i
@@ -106,6 +104,11 @@ if [[ $MOUNT == "volume $VOLUME" ]]; then
 else
   echo "FAIL setup: Certify's $LOG_DIR is '${MOUNT:-not mounted}', not the volume $VOLUME" >&2; exit 1
 fi
+# The start marker, from Certify's own clock, which stamps the lines: a line counts when its time is after this second.
+# The check waits out the second it started in.
+MARK=$(docker exec "$(certify_container)" date -u +%s)
+sleep 1.1
+echo "start marker: $(date -u -d "@$MARK" +%Y-%m-%dT%H:%M:%SZ) (Certify's clock); only lines stamped after it count"
 
 # --- Part A -------------------------------------------------------------------------------------------------------
 # A status list by an ID made for this run. Certify holds no such list, and a fresh stack holds none at all until the
@@ -122,7 +125,7 @@ fetch_status_list() {  # fetch_status_list <label>
 
 fetch_status_list "1 (before the recreate)"
 sleep 2
-snapshot "$WORK/s1"; new_lines "$WORK/s1" app > "$WORK/app1"; new_lines "$WORK/s1" access > "$WORK/access1"
+take 1
 n_app=$(count "$APP_LINE" "$WORK/app1"); n_access=$(count "$STATUS_GET" "$WORK/access1")
 [[ $n_app -ge 1 ]] && pass "A 1: $n_app new application-log line(s) for the fetch in $(files_of "$WORK/app1")" \
   || fail "A 1: no new application-log line for the fetch ($(wc -l < "$WORK/app1") new lines in all)"
@@ -132,11 +135,12 @@ n_app=$(count "$APP_LINE" "$WORK/app1"); n_access=$(count "$STATUS_GET" "$WORK/a
 OLD=$(certify_container)
 compose up -d --no-deps --force-recreate certify >/dev/null 2>&1 || fail "A 2: docker compose couldn't recreate certify"
 [[ $(certify_container) != "$OLD" ]] || fail "A 2: certify is still the same container after the recreate"
-if wait_certify; then pass "A 2: Certify recreated and answering"; else fail "A 2: Certify doesn't answer after the recreate"; fi
+if wait_certify && [[ -n $(certify_container) ]]; then pass "A 2: Certify recreated and answering"
+else fail "A 2: Certify doesn't answer after the recreate"; echo "certify logs check: FAIL"; exit 1; fi
 
 fetch_status_list "3 (after the recreate)"
 sleep 2
-snapshot "$WORK/s2"; new_lines "$WORK/s2" app > "$WORK/app2"; new_lines "$WORK/s2" access > "$WORK/access2"
+take 2
 [[ $(count "$APP_LINE" "$WORK/app2") -gt $n_app ]] && pass "A 3: a new application-log line for the second fetch" \
   || fail "A 3: no new application-log line for the second fetch"
 [[ $(count "$STATUS_GET" "$WORK/access2") -gt $n_access ]] && pass "A 3: a new access-log line for the second fetch" \
@@ -169,10 +173,11 @@ fi
 # --- Part B -------------------------------------------------------------------------------------------------------
 if [[ $ISSUE == 1 ]]; then
   IMAGE_TAG=$(env_value IMAGE_TAG)
+  [ -n "$IMAGE_TAG" ] || { echo "FAIL setup: IMAGE_TAG is not set in .env" >&2; exit 1; }
   INST=deploy/$INSTALLATION
   # In the ait-vc image, with this checkout's print check and Portal client: one issue through Mimoto as the print
   # check signs in and downloads, then the Portal's revoke call and the same call with status false (the restore).
-  # It prints one JSON line: the student, the new ledger row's status-list entry and the two calls' HTTP codes.
+  # It prints one JSON line: the student and the new ledger row's status-list entry; any failure exits it non-zero.
   docker run --rm -i --user "$(id -u):$(id -g)" \
     --add-host auth.localhost:host-gateway --add-host issuer.localhost:host-gateway \
     --add-host adapter.localhost:host-gateway --add-host mimoto.localhost:host-gateway \
@@ -181,7 +186,7 @@ if [[ $ISSUE == 1 ]]; then
     -v "$PWD/$INST/smoke.json:/installation/smoke.json:ro" \
     -v "$PWD/$INST/mock/keycloak-realm.json:/installation/mock/keycloak-realm.json:ro" \
     -v "$PWD/$INST/vcga/issuers.json:/installation/vcga/issuers.json:ro" \
-    "ghcr.io/mosip-asia/ait-vc:${IMAGE_TAG:-latest}" python - > "$WORK/issue.json" <<'PY' || fail "B 1: issue, revoke and restore didn't run"
+    "ghcr.io/mosip-asia/ait-vc:$IMAGE_TAG" python - > "$WORK/issue.json" <<'PY' || fail "B 1: issue, revoke and restore didn't run"
 import json, sys
 from pathlib import Path
 sys.path.insert(0, "/check")
@@ -190,7 +195,7 @@ import print_check as pc
 from portal import certify_client
 
 ctx = pc.context(Path("/installation"), None)
-registration_no = pc._get(f"{pc.ADAPTER}/student/{ctx['student']}/transcript").json()["registrationNo"]
+registration_no = httpx.get(f"{pc.ADAPTER}/student/{ctx['student']}/transcript", timeout=10.0).json()["registrationNo"]
 before = {r["credentialId"] for r in certify_client.list_credentials(registration_no)}
 try:
     code, verifier = pc.sign_in(ctx["auth_server"], ctx["client_id"], ctx["redirect_uri"], ctx["scope"],
@@ -202,24 +207,21 @@ new = [r for r in certify_client.list_credentials(registration_no) if r["credent
 if len(new) != 1:
     sys.exit(f"expected one new ledger row, found {len(new)}")
 row = new[0]
-codes = []
 certify_client.revoke_credential(row)  # raises on an HTTP error
-codes.append(200)
 restore = httpx.post(f"{certify_client.CERTIFY_BASE_URL}/credentials/status", timeout=10.0, json={
     "credentialId": row["credentialId"], "status": False,
     "credentialStatus": {"id": row["statusListCredentialUrl"], "type": "BitstringStatusListEntry",
                          "statusPurpose": row["statusPurpose"], "statusListIndex": row["statusListIndex"],
                          "statusListCredential": row["statusListCredentialUrl"]}})
-codes.append(restore.status_code)
-print(json.dumps({"student": ctx["student"], "list": row["statusListCredentialUrl"], "index": row["statusListIndex"],
-                  "codes": codes}))
+restore.raise_for_status()
+# Certify answers 200 to most failed calls too, so this says only that both calls were answered without an HTTP error.
+print(json.dumps({"student": ctx["student"], "list": row["statusListCredentialUrl"], "index": row["statusListIndex"]}))
 PY
   if [[ -s $WORK/issue.json ]]; then
-    read -r STUDENT LIST INDEX CODES < <(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(d['student'], d['list'], d['index'], ','.join(map(str, d['codes'])))" "$WORK/issue.json")
-    [[ $CODES == 200,200 ]] && pass "B 1: issued one transcript to $STUDENT through Mimoto; the revoke and the restore each answered 200" \
-      || fail "B 1: the revoke and restore answered $CODES"
+    read -r STUDENT LIST INDEX < <(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(d['student'], d['list'], d['index'])" "$WORK/issue.json") || true
+    pass "B 1: issued one transcript to $STUDENT through Mimoto; sent the revoke and the restore (no HTTP error)"
     sleep 2
-    snapshot "$WORK/s3"; new_lines "$WORK/s3" app > "$WORK/app3"; new_lines "$WORK/s3" access > "$WORK/access3"
+    take 3
     n=$(count "Added processed value '$STUDENT' to indexed attributes under key 'tokenSub'" "$WORK/app3")
     [[ $n == 1 ]] && pass "B 2: one new LedgerUtils tokenSub line holds $STUDENT" \
       || fail "B 2: $n new LedgerUtils tokenSub lines hold $STUDENT, not 1"
