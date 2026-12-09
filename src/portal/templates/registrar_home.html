@@ -66,10 +66,31 @@
 
 <div class="card">
   <h2 class="section-heading">{{ icon('shield-check', 15) }} Issued credentials</h2>
+  {% if api_source %}
+  {# The dormant page searches every configuration through Certify's API, which has no list of fields: type one. #}
+  <form method="get" action="{{ search_page }}" class="search">
+    <label>Search by <input type="text" name="field" value="{{ field }}" required placeholder="an indexed field"></label>
+    <input type="text" name="value" value="{{ value }}" required>
+    <button type="submit" class="btn btn-small">Search</button>
+  </form>
+  {% else %}
+  {# Pick the configuration first: its fields are the indexed keys its credentials carry in the ledger. #}
   <form method="get" action="/registrar" class="search">
+    <label>Configuration
+      <select name="configuration" onchange="this.form.submit()">
+        {% for c in configurations or [] %}
+        <option value="{{ c.type }}"{% if configuration and c.type == configuration.type %} selected{% endif %}>{{ c.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <noscript><button type="submit" class="btn btn-small">Choose</button></noscript>
+  </form>
+  {% if configuration and fields %}
+  <form method="get" action="/registrar" class="search">
+    <input type="hidden" name="configuration" value="{{ configuration.type }}">
     <label>Search by
       <select name="field">
-        {% for f in searchable_fields %}
+        {% for f in fields %}
         <option value="{{ f }}"{% if f == field %} selected{% endif %}>{{ f }}</option>
         {% endfor %}
       </select>
@@ -77,13 +98,20 @@
     <input type="text" name="value" value="{{ value }}" required>
     <button type="submit" class="btn btn-small">Search</button>
   </form>
+  {% elif configuration %}
+  <p class="subtitle">No {{ configuration.name }} has been issued yet, so there is no field to search.</p>
+  {% endif %}
+  {% endif %}
   {# What differs between the sources, said once: the ledger table, or Certify's API on the dormant page. #}
   {% if api_source %}
   {% set rule, matching = "The search matches the exact value: no partial or case-insensitive matches.", "equal to" %}
   {% set no_tables %}<p class="error">Certify publishes no ldp_vc credential configuration, so there is nothing to search.</p>{% endset %}
   {% else %}
   {% set rule, matching = "The search finds the value anywhere in the field, in any case.", "containing" %}
-  {% set no_tables %}<p class="subtitle">Found nothing: no credential has {{ field }} containing "{{ value }}".</p>{% endset %}
+  {% set no_tables %}<p class="subtitle">Found nothing: no {{ configuration.name }} has {{ field }} containing "{{ value }}".</p>{% endset %}
+  {% endif %}
+  {% if not api_source and configurations == [] and not (certify_error or certify_refused or ledger_error) %}
+  <p class="error">Certify publishes no ldp_vc credential configuration, so there is nothing to search.</p>
   {% endif %}
   <p class="subtitle">{{ rule }}</p>
   {% if search_error %}
@@ -130,6 +158,7 @@
             <input type="hidden" name="status_list" value="{{ vc.status.list_id }}">
             <input type="hidden" name="status_index" value="{{ vc.status.index }}">
             <input type="hidden" name="status_purpose" value="{{ vc.status.purpose }}">
+            <input type="hidden" name="configuration" value="{{ configuration.type if configuration else '' }}">
             <input type="hidden" name="field" value="{{ field }}">
             <input type="hidden" name="value" value="{{ value }}">
             <input type="hidden" name="return_to" value="{{ search_page }}">
@@ -148,7 +177,7 @@
   <p class="subtitle">Found nothing: no {{ table.name }} has {{ field }} {{ matching }} "{{ value }}".</p>
   {% endif %}
   {% endfor %}
-  {{ pager(search_page, {'field': field, 'value': value}, older, newer) }}
+  {{ pager(search_page, search_query, older, newer) }}
   {{ sortable_tables() }}
   <script>
     // Filtering works on the rows already on the page: nothing goes back to the server.

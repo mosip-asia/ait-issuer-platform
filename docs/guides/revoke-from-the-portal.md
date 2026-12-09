@@ -59,8 +59,8 @@ It answers at `http://portal.localhost` through Traefik once `curl -s -o /dev/nu
 Print transcripts first, so the student has credentials: `./scripts/print-check.sh` has Certify issue `st120001`'s transcript through Mimoto four times (one of its prints fails on purpose), each a credential of its own.
 
 1. Open `http://portal.localhost/registrar/login`, pick a registrar persona and press **Continue**. The persona sign-in has no password: the Portal's real sign-in is still to come.
-2. Under "Issued credentials", search by `tokenSub` for `st120001`. The search finds the value anywhere in the field, in any case (`T120001` finds it too), newest first, 100 rows to a page. Each credential configuration with rows on the page gets its own table; the transcript's rows are under "AIT Transcript", one per download, each with its credential ID, when it was issued (in the Installation's time zone, `+07` for `ait`), its state as Verifiers see it, and the values Certify indexed for it.
-3. **All credentials**, at the top of the page, lists every issued credential, newest first, with the same searchable fields as columns. Its credential-ID box searches the whole list.
+2. Under "Issued credentials", pick the configuration **AIT Transcript**: the "Search by" list then offers the indexed keys its credentials carry in the ledger. Search by `tokenSub` for `st120001`. The search finds the value anywhere in the field, in any case (`T120001` finds it too), newest first, 100 rows to a page, in one table, "AIT Transcript": one row per download, each with its credential ID, when it was issued (in the Installation's time zone, `+07` for `ait`), its state as Verifiers see it, and the values Certify indexed for it.
+3. **All credentials**, at the top of the page, lists every issued credential of every configuration, newest first, with every indexed key the ledger holds as a column. Its search, by `credential_id` or by one of those keys, covers the whole list.
 4. Back on **Requests and search**, press **Revoke** on one row of the search and confirm. The page says the change reaches Verifiers at the next minute mark, 0 to 60 seconds from now. Search again after a minute: the row reads **Revoked**, and its button is **Restore**.
 5. Press **Restore** and confirm. After the next minute mark the row reads **Active** again.
 
@@ -124,11 +124,13 @@ Every time the Portal shows is in the Installation's time zone, labelled with th
 
 Locally: section 3's Issued column reads `+07`.
 
-### 3. The searchable fields: `PORTAL_SEARCHABLE_FIELDS`
+### 3. The searchable fields come from the ledger
 
-The fields staff search by, comma-separated in `deploy/<installation>/portal.env`; the first is the page's default. They equal the names of the Installation's `mosip.certify.indexed-mappings.*` properties in `deploy/<installation>/certify/certify-installation.properties`, since the ledger holds only the values of the fields Certify indexes; `tests/test_installations.py` fails when the two differ. `ait`: `tokenSub,registrationNo,fullName,academicProgram,tokenClientId`. `hackathon`: `tokenSub,teamId,tokenClientId`. No default: the Portal refuses to start without it. Change both files together.
+No setting: the fields staff search by are the indexed keys the ledger's rows carry, read when the page loads, per configuration on the search and across every configuration on **All credentials**. Certify writes only the values its `mosip.certify.indexed-mappings.*` properties pick (`deploy/<installation>/certify/certify-installation.properties`), so no other field of a credential is in the ledger. `ait` indexes `tokenSub`, `registrationNo`, `fullName`, `academicProgram` and `tokenClientId`; `hackathon` indexes `tokenSub`, `teamId` and `tokenClientId`.
 
-Locally: section 3's "Search by" list, and the check's `PASS search` line by `tokenSub`.
+To make another field searchable, add a `mosip.certify.indexed-mappings.<key>` line to the Installation's Certify settings and redeploy Certify. It covers credentials issued after that only, and it puts one more student value in the ledger and in Certify's log, which writes every indexed value at INFO. A configuration with no credentials issued yet has no field to search, and the page says so.
+
+Locally: section 3's "Search by" lists, and the check's `PASS search` line by `tokenSub`.
 
 ### 4. The ledger table, read as `certify_reader`: `CERTIFY_DB_PASSWORD`
 
@@ -156,7 +158,7 @@ The staff search and the "All credentials" page read Certify's `certify.ledger` 
   ```
 
   A `FAIL` line names what went wrong; [When something fails](#when-something-fails) has the common ones.
-- **Who can reach it:** the "All credentials" page lists every issued credential with the Installation's searchable fields, for `ait` each student's `tokenSub`, `registrationNo`, `fullName`, `academicProgram` and `tokenClientId`, to anyone who picks a registrar persona, which needs no password. Thas accepts this only with the Portal kept off any public address until the real sign-in (issuer-v0.1 ticket 17). Keep it off one on dev.
+- **Who can reach it:** the "All credentials" page lists every issued credential with every indexed value the ledger holds, for `ait` each student's `tokenSub`, `registrationNo`, `fullName`, `academicProgram` and `tokenClientId`, to anyone who picks a registrar persona, which needs no password. Thas accepts this only with the Portal kept off any public address until the real sign-in (issuer-v0.1 ticket 17). Keep it off one on dev.
 
 Locally, on a database from before this change, as dev's is: deploy `feat/credential-tracking` with section 1, then switch to this branch and run `./scripts/deploy.sh ait --build` again without `--wipe`. With the old `.env` it stops at `check-env.sh`, naming `CERTIFY_DB_PASSWORD`; add the line from `.env.example` and run it again. Then section 2's start command, `./scripts/reader-role-check.sh` prints `RESULT PASS`, and **All credentials** reads "No credential has been issued yet" until section 3 prints some.
 

@@ -24,10 +24,6 @@ URL_SETTINGS = ("CERTIFY_BASE_URL", "CERTIFY_DID_URL")
 CERTIFY_BASE_URL = os.environ.get("CERTIFY_BASE_URL")
 CERTIFY_DID_URL = os.environ.get("CERTIFY_DID_URL")
 
-# The fields staff can search by, comma-separated, set in deploy/<installation>/portal.env. No default. They must
-# equal the names of the Installation's mosip.certify.indexed-mappings.* properties: Certify searches only those.
-FIELDS_SETTING = "PORTAL_SEARCHABLE_FIELDS"
-
 ACTIVE, REVOKED, NOT_REVOCABLE = "active", "revoked", "not revocable"
 
 
@@ -37,14 +33,6 @@ class CertifyUnavailableError(Exception):
 
 class CertifyRefusedError(Exception):
     """Certify answered a ledger search or the status call with an error. The message is Certify's answer."""
-
-
-def searchable_fields(value: str | None) -> list[str]:
-    """The fields the setting names, in its order. Raises naming the setting when it names none."""
-    fields = [f.strip() for f in (value or "").split(",") if f.strip()]
-    if not fields:
-        raise RuntimeError(f"{FIELDS_SETTING} is not set: set it to the Installation's indexed fields, comma-separated")
-    return fields
 
 
 def required_url(setting: str, value: str | None) -> str:

@@ -34,7 +34,6 @@ _db_file = tempfile.NamedTemporaryFile(delete=False, suffix=".db")
 _db_file.close()
 os.environ["AIT_DEMO_DB"] = _db_file.name
 os.environ["PORTAL_TIME_ZONE"] = "Asia/Tokyo"
-os.environ["PORTAL_SEARCHABLE_FIELDS"] = "tokenSub,registrationNo"
 os.environ["CERTIFY_BASE_URL"] = f"http://127.0.0.1:{PORT}/v1/certify"
 os.environ["CERTIFY_DID_URL"] = f"http://127.0.0.1:{PORT}/.well-known/did.json"
 os.environ["NO_PROXY"] = "127.0.0.1"

@@ -40,11 +40,12 @@ def test_part_of_a_value_in_any_case_finds_only_the_rows_that_contain_it() -> No
         values("nara-2", BADGE, "2026-12-01 01:00:00", NARA, None),
     )
     c = registrar()
-    r = c.get("/registrar", params={"field": "tokenSub", "value": "T900001"})
+    r = _search(c, "T900001")
     assert r.status_code == 200, r.text
-    assert sorted(ids(r.text)) == ["nara-1", "nara-2"], ids(r.text)
-    r = c.get("/registrar", params={"field": "registrationNo", "value": "T90000"})
-    assert sorted(ids(r.text)) == ["nara-1", "nara-2", "somchai-1"], ids(r.text)
+    assert ids(r.text) == ["nara-1"], ids(r.text)  # the chosen configuration's rows only
+    assert ids(_search(c, "T900001", configuration=BADGE).text) == ["nara-2"]
+    r = _search(c, "T90000", field="registrationNo")
+    assert sorted(ids(r.text)) == ["nara-1", "somchai-1"], ids(r.text)
 
 
 def _row_html(html: str, cid: str) -> str:
@@ -63,8 +64,44 @@ def _state(html: str, cid: str) -> str:
     return states[0]
 
 
-def _search(c: TestClient, value: str, field: str = "tokenSub", **page: str):
-    return c.get("/registrar", params={"field": field, "value": value, **page})
+def _search(c: TestClient, value: str, field: str = "tokenSub", configuration: str = TRANSCRIPT, **page: str):
+    return c.get("/registrar", params={"configuration": configuration, "field": field, "value": value, **page})
+
+
+def _options(html: str, name: str) -> list[str]:
+    """The values a select of the page offers, in order."""
+    select = html.split(f'<select name="{name}"', 1)[1].split("</select>", 1)[0]
+    return re.findall(r'<option value="([^"]*)"', select)
+
+
+def test_the_configurations_are_certifys_and_each_offers_the_fields_its_credentials_carry() -> None:
+    ledger(
+        values("t1", TRANSCRIPT, "2026-12-02 00:00:00", {**NARA, "fullName": "Nara Madeup"}, 7),
+        values("t2", TRANSCRIPT, "2026-12-01 00:00:00", SOMCHAI, 8),
+        values("b1", BADGE, "2026-12-03 00:00:00", {"tokenSub": "st900001", "level": 3}, None),
+    )
+    c = registrar()
+    first = c.get("/registrar")  # no configuration chosen: the first Certify publishes
+    assert first.status_code == 200, first.text
+    assert _options(first.text, "configuration") == [TRANSCRIPT, BADGE], _options(first.text, "configuration")
+    assert _options(first.text, "field") == ["fullName", "registrationNo", "tokenSub"], _options(first.text, "field")
+    badge = c.get("/registrar", params={"configuration": BADGE})
+    assert _options(badge.text, "field") == ["level", "tokenSub"], _options(badge.text, "field")
+    assert ids(first.text) == [] and ids(badge.text) == []  # choosing isn't searching
+
+
+def test_a_configuration_with_no_credentials_has_no_field_to_search() -> None:
+    ledger(values("t1", TRANSCRIPT, "2026-12-02 00:00:00", NARA, 7))
+    r = registrar().get("/registrar", params={"configuration": BADGE})
+    assert r.status_code == 200, r.text
+    assert "No Example Badge has been issued yet, so there is no field to search." in r.text, r.text
+    assert '<select name="field"' not in r.text
+
+
+def test_a_configuration_certify_does_not_publish_is_refused() -> None:
+    r = registrar().get("/registrar", params={"configuration": "RemovedCredential,VerifiableCredential"})
+    assert r.status_code == 400
+    assert "isn&#39;t a configuration Certify publishes" in r.text, r.text
 
 
 def test_rows_are_newest_first_grouped_per_configuration_with_their_states() -> None:
@@ -78,13 +115,14 @@ def test_rows_are_newest_first_grouped_per_configuration_with_their_states() -> 
     c = registrar()
     r = _search(c, "st900001")
     tables = _tables(r.text)
-    assert list(tables) == ["AIT Transcript", "Example Badge"], list(tables)  # Certify's order
+    assert list(tables) == ["AIT Transcript"], list(tables)
     assert ids(tables["AIT Transcript"]) == ["newest", "tie-high-id", "tie-low-id", "old"]
-    assert ids(tables["Example Badge"]) == ["badge"]
     assert _state(r.text, "old") == "Revoked"
     assert _state(r.text, "newest") == "Active"
-    assert _state(r.text, "badge") == "Not revocable"
     assert FakeCertify.status_list_fetches == [LIST], FakeCertify.status_list_fetches  # once per page load
+    badge = _search(c, "st900001", configuration=BADGE)
+    assert list(_tables(badge.text)) == ["Example Badge"] and ids(badge.text) == ["badge"]
+    assert _state(badge.text, "badge") == "Not revocable"
 
 
 def test_a_row_of_another_issuer_id_is_found() -> None:
@@ -92,21 +130,24 @@ def test_a_row_of_another_issuer_id_is_found() -> None:
     assert ids(_search(registrar(), "st900001").text) == ["other-issuer"]
 
 
-def test_columns_are_the_searchable_fields_in_the_settings_order_then_the_other_indexed_keys_by_name() -> None:
+def test_columns_are_the_indexed_keys_the_rows_carry_by_name() -> None:
     ledger(
         values("t1", TRANSCRIPT, "2026-12-02 00:00:00", {**NARA, "fullName": "Nara Madeup"}, 7),
         values("t2", TRANSCRIPT, "2026-12-01 00:00:00", NARA, 8),
         values("b1", BADGE, "2026-12-03 00:00:00", {"tokenSub": "st900001", "skills": ["Rust", "SQL"], "level": 3},
                 None),
     )
-    r = _search(registrar(), "st900001")
-    tables = _tables(r.text)
-    assert _headers(tables["AIT Transcript"]) == ["Credential ID", "Issued", "State", "tokenSub", "registrationNo",
-                                                   "fullName"], _headers(tables["AIT Transcript"])
-    assert _headers(tables["Example Badge"]) == ["Credential ID", "Issued", "State", "tokenSub", "level", "skills"]
+    c = registrar()
+    r = _search(c, "st900001")
+    transcript = _tables(r.text)["AIT Transcript"]
+    assert _headers(transcript) == ["Credential ID", "Issued", "State", "fullName", "registrationNo", "tokenSub"], \
+        _headers(transcript)
     assert "<td>Nara Madeup</td>" in _row_html(r.text, "t1")
     assert "<td></td>" in _row_html(r.text, "t2")  # t2 has no fullName
-    assert "<td>Rust, SQL</td>" in _row_html(r.text, "b1") and "<td>3</td>" in _row_html(r.text, "b1")
+    b = _search(c, "st900001", configuration=BADGE)
+    assert _headers(_tables(b.text)["Example Badge"]) == ["Credential ID", "Issued", "State", "level", "skills",
+                                                          "tokenSub"]
+    assert "<td>Rust, SQL</td>" in _row_html(b.text, "b1") and "<td>3</td>" in _row_html(b.text, "b1")
 
 
 def test_a_value_is_matched_by_the_text_the_page_shows_a_list_joined_and_quotes_as_stored() -> None:
@@ -175,14 +216,14 @@ def test_a_row_added_between_pages_is_neither_repeated_nor_skipped() -> None:
     assert ids(second.text) == ["n000"], ids(second.text)
 
 
-def test_configurations_split_across_pages_show_only_the_tables_with_rows_on_the_page() -> None:
+def test_another_configurations_rows_are_neither_shown_nor_paged() -> None:
     ledger(*many(3, BADGE, prefix="b"), *many(100, TRANSCRIPT, start_second=10, prefix="t"))  # badges oldest
     c = registrar()
     first = _search(c, "st900001")
-    assert list(_tables(first.text)) == ["AIT Transcript"], list(_tables(first.text))
-    second = c.get("/registrar", params=_link(first.text, "Older"))
-    assert list(_tables(second.text)) == ["Example Badge"], list(_tables(second.text))
-    assert len(ids(second.text)) == 3
+    assert list(_tables(first.text)) == ["AIT Transcript"] and len(ids(first.text)) == 100
+    assert _link(first.text, "Older") is None  # the badges don't make a second page
+    badges = _search(c, "st900001", configuration=BADGE)
+    assert ids(badges.text) == ["b002", "b001", "b000"], ids(badges.text)
 
 
 def test_a_broken_page_key_is_refused() -> None:
@@ -199,17 +240,11 @@ def test_issue_dates_render_in_the_configured_zone_and_sort_by_their_utc_instant
     assert 'data-sort="2026-12-02T08:03:58.642+00:00"' in row, row
 
 
-def test_a_row_of_a_type_no_configuration_has_shows_as_an_unknown_configuration_with_its_type() -> None:
-    ledger(values("gone", "RemovedCredential,VerifiableCredential", "2026-12-02 00:00:00", NARA, None))
-    tables = _tables(_search(registrar(), "st900001").text)
-    assert list(tables) == ["Unknown configuration (RemovedCredential,VerifiableCredential)"], list(tables)
-
-
 def test_finding_nothing_says_so() -> None:
     ledger(values("nara-1", TRANSCRIPT, "2026-12-02 00:00:00", NARA, 7))
     r = _search(registrar(), "st999")
     assert r.status_code == 200
-    assert 'Found nothing: no credential has tokenSub containing "st999"' in r.text, r.text
+    assert 'Found nothing: no AIT Transcript has tokenSub containing "st999"' in r.text, r.text
     assert "can't be read" not in r.text and _tables(r.text) == {}
 
 
@@ -234,13 +269,12 @@ def test_an_unreadable_database_shows_only_the_fixed_message_and_the_request_que
     assert "Pending (1)" in r.text and student["id"] in r.text, r.text
 
 
-def test_a_field_not_in_the_setting_is_refused_without_reading_the_database() -> None:
-    c = registrar()
-    with database_down():  # a query would show the database error
-        r = _search(c, "Nara", field="fullName")
+def test_a_field_the_configurations_credentials_dont_carry_is_refused_and_nothing_is_searched() -> None:
+    ledger(values("nara-1", TRANSCRIPT, "2026-12-02 00:00:00", NARA, 7))
+    r = _search(registrar(), "Nara", field="fullName")
     assert r.status_code == 400
-    assert "isn&#39;t a searchable field" in r.text, r.text
-    assert "can't be read" not in r.text
+    assert "isn&#39;t a field AIT Transcript credentials carry" in r.text, r.text
+    assert ids(r.text) == [] and "Found nothing" not in r.text
 
 
 def test_a_row_without_a_credential_id_shows_its_state_and_offers_no_revoke_or_restore() -> None:
@@ -288,19 +322,21 @@ def main() -> None:
     test_part_of_a_value_in_any_case_finds_only_the_rows_that_contain_it()
     test_rows_are_newest_first_grouped_per_configuration_with_their_states()
     test_a_row_of_another_issuer_id_is_found()
-    test_columns_are_the_searchable_fields_in_the_settings_order_then_the_other_indexed_keys_by_name()
+    test_the_configurations_are_certifys_and_each_offers_the_fields_its_credentials_carry()
+    test_a_configuration_with_no_credentials_has_no_field_to_search()
+    test_a_configuration_certify_does_not_publish_is_refused()
+    test_columns_are_the_indexed_keys_the_rows_carry_by_name()
     test_a_value_is_matched_by_the_text_the_page_shows_a_list_joined_and_quotes_as_stored()
     test_backslash_percent_and_underscore_are_matched_literally()
     test_exactly_100_matches_are_one_page()
     test_101_matches_page_by_key_with_no_cap_and_no_repeat()
     test_a_row_added_between_pages_is_neither_repeated_nor_skipped()
-    test_configurations_split_across_pages_show_only_the_tables_with_rows_on_the_page()
+    test_another_configurations_rows_are_neither_shown_nor_paged()
     test_a_broken_page_key_is_refused()
     test_issue_dates_render_in_the_configured_zone_and_sort_by_their_utc_instant()
-    test_a_row_of_a_type_no_configuration_has_shows_as_an_unknown_configuration_with_its_type()
     test_finding_nothing_says_so()
     test_an_unreadable_database_shows_only_the_fixed_message_and_the_request_queue_still_renders()
-    test_a_field_not_in_the_setting_is_refused_without_reading_the_database()
+    test_a_field_the_configurations_credentials_dont_carry_is_refused_and_nothing_is_searched()
     test_revoke_and_restore_from_a_search_row_send_the_ledgers_status_entry_and_return_to_the_same_page()
     test_a_row_without_a_credential_id_shows_its_state_and_offers_no_revoke_or_restore()
     print("portal/test_ledger_search.py: all tests passed")
