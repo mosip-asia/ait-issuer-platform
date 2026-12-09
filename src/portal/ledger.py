@@ -5,11 +5,9 @@ The role reads only the ledger columns the Portal shows. scripts/deploy.sh creat
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
 
 import psycopg
 
@@ -70,13 +68,20 @@ def _key(issued: datetime, row_id: int) -> str:
     return f"{issued.isoformat()}~{row_id}"
 
 
-def _text(value: Any) -> str:
-    """An indexed value as staff read it: text as stored, a list joined with ", ", anything else as JSON."""
-    if isinstance(value, str):
-        return value
-    if isinstance(value, list):
-        return ", ".join(_text(item) for item in value)
-    return json.dumps(value)
+def _scalar_text(value: str) -> str:
+    return f"CASE jsonb_typeof({value}) WHEN 'string' THEN {value} #>> '{{}}' ELSE {value}::text END"
+
+
+def _text(value: str) -> str:
+    """SQL for an indexed value (a jsonb expression) as staff read it: text as stored, a list's items joined with ", ",
+    anything else as JSON. The page shows this text and search matches it, so both read it from here."""
+    return (f"CASE jsonb_typeof({value}) WHEN 'array' THEN (SELECT coalesce(string_agg({_scalar_text('item')}, ', ' "
+            f"ORDER BY n), '') FROM jsonb_array_elements({value}) WITH ORDINALITY AS items(item, n)) "
+            f"ELSE {_scalar_text(value)} END")
+
+
+# Each indexed key and its text, as one JSON object.
+_INDEXED_TEXT = f"(SELECT jsonb_object_agg(key, {_text('value')}) FROM jsonb_each(indexed_attributes))"
 
 
 def _row(record: tuple, configurations: Mapping[str, str]) -> CredentialRow:
@@ -88,7 +93,7 @@ def _row(record: tuple, configurations: Mapping[str, str]) -> CredentialRow:
         issued=times.ledger_timestamp(issuance_date),
         status=None if entry is None else StatusEntry(entry["status_list_credential_id"], entry["status_list_index"],
                                                       entry["status_purpose"]),
-        indexed={key: _text(value) for key, value in (indexed or {}).items()},
+        indexed=indexed or {},
     )
 
 
@@ -96,12 +101,12 @@ def read_page(settings: Mapping[str, str], configurations: Mapping[str, str], fi
               value: str = "", older: PageKey | None = None, newer: PageKey | None = None,
               credential_id: str | None = None) -> Page:
     """One page of ledger rows, newest first (issuance_date, then id), PAGE_SIZE at most. With a field, only rows whose
-    indexed value for it contains the value, in any case; with a credential_id, only rows whose credential ID contains
+    indexed value for it, as the page shows it, contains the value, in any case; with a credential_id, only rows whose credential ID contains
     it, in any case. older and newer are page keys (page_key): the rows just older than one, or just newer.
     configurations maps each type string to its configuration's name."""
     conditions, params = [], {}
     if field is not None:
-        conditions.append("indexed_attributes ->> %(field)s ILIKE %(pattern)s ESCAPE '\\'")
+        conditions.append(f"{_text('(indexed_attributes -> %(field)s)')} ILIKE %(pattern)s ESCAPE '\\'")
         params.update(field=field, pattern=contains_pattern(value))
     if credential_id is not None:
         conditions.append("credential_id ILIKE %(credential_id)s ESCAPE '\\'")
@@ -111,7 +116,7 @@ def read_page(settings: Mapping[str, str], configurations: Mapping[str, str], fi
         conditions.append(f"(issuance_date, id) {'>' if going_newer else '<'} (%(at)s, %(id)s)")
         params.update(at=(newer if going_newer else older)[0], id=(newer if going_newer else older)[1])
     direction = "ASC" if going_newer else "DESC"
-    query = ("SELECT id, credential_id, issuance_date, credential_type, indexed_attributes, credential_status_details "
+    query = (f"SELECT id, credential_id, issuance_date, credential_type, {_INDEXED_TEXT}, credential_status_details "
              "FROM certify.ledger" + (" WHERE " + " AND ".join(conditions) if conditions else "")
              + f" ORDER BY issuance_date {direction}, id {direction} LIMIT {PAGE_SIZE + 1}")
     try:

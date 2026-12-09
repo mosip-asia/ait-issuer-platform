@@ -109,6 +109,22 @@ def test_each_configurations_columns_are_the_indexed_keys_its_rows_carry_with_li
     assert "<td>Rust, SQL</td>" in _row_html(r.text, "b1") and "<td>3</td>" in _row_html(r.text, "b1")
 
 
+def test_a_value_is_matched_by_the_text_the_page_shows_a_list_joined_and_quotes_as_stored() -> None:
+    ledger(
+        values("list", TRANSCRIPT, "2026-12-03 00:00:00", {"tokenSub": ["st900001", "st900009"]}, None),
+        values("list-quote", TRANSCRIPT, "2026-12-02 00:00:00", {"tokenSub": ['say "hi"', "st900005"]}, None),
+        values("quote", TRANSCRIPT, "2026-12-01 00:00:00", {"tokenSub": 'Nara "Nui" Madeup'}, None),
+    )
+    c = registrar()
+    r = _search(c, "st900001, st900009")  # the joined text the page shows
+    assert ids(r.text) == ["list"], ids(r.text)
+    assert "<td>st900001, st900009</td>" in _row_html(r.text, "list")
+    assert ids(_search(c, '"st900001"').text) == [], "matched the list's JSON text, not the text shown"
+    assert ids(_search(c, '["').text) == []
+    assert ids(_search(c, 'say "hi", st900005').text) == ["list-quote"]  # a " in an item as stored, not as \"
+    assert ids(_search(c, 'Nara "Nui"').text) == ["quote"]
+
+
 def test_backslash_percent_and_underscore_are_matched_literally() -> None:
     ledger(
         values("underscore", TRANSCRIPT, "2026-12-01 00:00:06", {"tokenSub": "a_b"}, None),
@@ -259,6 +275,7 @@ def main() -> None:
     test_rows_are_newest_first_grouped_per_configuration_with_their_states()
     test_a_row_of_another_issuer_id_is_found()
     test_each_configurations_columns_are_the_indexed_keys_its_rows_carry_with_lists_joined()
+    test_a_value_is_matched_by_the_text_the_page_shows_a_list_joined_and_quotes_as_stored()
     test_backslash_percent_and_underscore_are_matched_literally()
     test_exactly_100_matches_are_one_page()
     test_101_matches_page_by_key_with_no_cap_and_no_repeat()
