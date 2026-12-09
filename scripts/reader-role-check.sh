@@ -14,8 +14,9 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$ROOT_DIR"
 
 if [ $# -eq 0 ]; then
-  # Over TCP, not the container's trusted socket, so the password is checked.
-  PSQL=(docker compose exec -T database sh -c 'PGPASSWORD="$CERTIFY_DB_PASSWORD" exec psql -h 127.0.0.1 "$@"' psql)
+  # To the database's name on Certify's network, as the Portal connects: the image trusts its socket and 127.0.0.1
+  # without a password, so only this path checks the password.
+  PSQL=(docker compose exec -T database sh -c 'PGPASSWORD="$CERTIFY_DB_PASSWORD" exec psql -h database "$@"' psql)
 else
   if [ -z "${CERTIFY_DB_PASSWORD:-}" ]; then
     echo "CERTIFY_DB_PASSWORD is not set: set it to certify_reader's password" >&2
