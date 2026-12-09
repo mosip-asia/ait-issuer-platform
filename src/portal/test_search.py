@@ -37,6 +37,11 @@ os.environ["PORTAL_TIME_ZONE"] = "Asia/Tokyo"
 os.environ["PORTAL_SEARCHABLE_FIELDS"] = "tokenSub,registrationNo"
 os.environ["CERTIFY_BASE_URL"] = f"http://127.0.0.1:{PORT}/v1/certify"
 os.environ["CERTIFY_DID_URL"] = f"http://127.0.0.1:{PORT}/.well-known/did.json"
+# The Portal's database settings: it refuses to start without them. Nothing here reads the database.
+os.environ["CERTIFY_DB_HOST"] = "database"
+os.environ["CERTIFY_DB_NAME"] = "inji_certify"
+os.environ["CERTIFY_DB_USER"] = "certify_reader"
+os.environ["CERTIFY_DB_PASSWORD"] = "not-used-here"
 os.environ["NO_PROXY"] = "127.0.0.1"
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -491,6 +496,12 @@ def test_the_portal_refuses_to_start_without_certifys_urls_naming_the_setting() 
         assert started.returncode != 0 and f"{setting} is not set" in started.stderr, (setting, started.stderr)
 
 
+def test_the_portal_refuses_to_start_without_a_database_setting_naming_it() -> None:
+    for setting in ("CERTIFY_DB_HOST", "CERTIFY_DB_NAME", "CERTIFY_DB_USER", "CERTIFY_DB_PASSWORD"):
+        started = _start_portal_without(setting)
+        assert started.returncode != 0 and f"{setting} is not set" in started.stderr, (setting, started.stderr)
+
+
 def main() -> None:
     test_a_search_shows_one_table_per_configuration_with_its_rows_and_states()
     test_each_configurations_type_string_the_issuer_and_the_field_and_value_reach_the_ledger_search()
@@ -506,6 +517,7 @@ def main() -> None:
     test_each_issue_date_carries_its_utc_value_for_sorting_and_the_page_has_a_credential_id_filter()
     test_the_portal_refuses_to_start_without_searchable_fields_naming_the_setting()
     test_the_portal_refuses_to_start_without_certifys_urls_naming_the_setting()
+    test_the_portal_refuses_to_start_without_a_database_setting_naming_it()
     test_an_active_row_offers_revoke_a_revoked_row_restore_and_a_not_revocable_row_neither()
     test_revoke_sends_status_true_for_the_chosen_credential_only_and_shows_the_notice()
     test_restore_sends_status_false_for_the_chosen_credential_only_and_shows_the_notice()
