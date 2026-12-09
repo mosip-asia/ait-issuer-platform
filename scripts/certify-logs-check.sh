@@ -12,7 +12,7 @@
 #      answer or UP, never a 404.
 # Part B, with --issue: the local ait stack only, after scripts/mimoto-up.sh. Made-up students only.
 #   1. issues one transcript through the Wallet's Mimoto, as the print check does, then revokes and restores it with
-#      the call the Portal makes to Certify;
+#      the calls the Portal makes to Certify;
 #   2. the new LedgerUtils tokenSub line holds the test student's username (the stand-in realm's sub);
 #   3. the new "claimed index" line names the status list and index the new ledger row holds;
 #   4. exactly two new access lines are "POST /v1/certify/credentials/status ".
@@ -176,7 +176,7 @@ if [[ $ISSUE == 1 ]]; then
   [ -n "$IMAGE_TAG" ] || { echo "FAIL setup: IMAGE_TAG is not set in .env" >&2; exit 1; }
   INST=deploy/$INSTALLATION
   # In the ait-vc image, with this checkout's print check and Portal client: one issue through Mimoto as the print
-  # check signs in and downloads, then the Portal's revoke call and the same call with status false (the restore).
+  # check signs in and downloads, then the Portal's revoke and restore calls.
   # It prints one JSON line: the student and the new ledger row's status-list entry; any failure exits it non-zero.
   docker run --rm -i --user "$(id -u):$(id -g)" \
     --add-host auth.localhost:host-gateway --add-host issuer.localhost:host-gateway \
@@ -190,30 +190,27 @@ if [[ $ISSUE == 1 ]]; then
 import json, sys
 from pathlib import Path
 sys.path.insert(0, "/check")
-import httpx
 import print_check as pc
 from portal import certify_client
 
 ctx = pc.context(Path("/installation"), None)
-registration_no = httpx.get(f"{pc.ADAPTER}/student/{ctx['student']}/transcript", timeout=10.0).json()["registrationNo"]
-before = {r["credentialId"] for r in certify_client.list_credentials(registration_no)}
+types = [c["type"] for c in certify_client.credential_configurations()]
+def students_rows():  # the student's ledger rows of every configuration, found as the Portal's staff search finds them
+    return [r for t in types for r in certify_client.search(t, "tokenSub", ctx["student"])]
+before = {r["credentialId"] for r in students_rows()}
 try:
     code, verifier = pc.sign_in(ctx["auth_server"], ctx["client_id"], ctx["redirect_uri"], ctx["scope"],
                                 ctx["student"], ctx["password"])
     pc.download(ctx["issuer_id"], ctx["credential"], ctx["redirect_uri"], code, verifier)
 except pc.StepFailed as e:
     sys.exit(f"issue failed: {e}")
-new = [r for r in certify_client.list_credentials(registration_no) if r["credentialId"] not in before]
+new = [r for r in students_rows() if r["credentialId"] not in before]
 if len(new) != 1:
     sys.exit(f"expected one new ledger row, found {len(new)}")
 row = new[0]
-certify_client.revoke_credential(row)  # raises on an HTTP error
-restore = httpx.post(f"{certify_client.CERTIFY_BASE_URL}/credentials/status", timeout=10.0, json={
-    "credentialId": row["credentialId"], "status": False,
-    "credentialStatus": {"id": row["statusListCredentialUrl"], "type": "BitstringStatusListEntry",
-                         "statusPurpose": row["statusPurpose"], "statusListIndex": row["statusListIndex"],
-                         "statusListCredential": row["statusListCredentialUrl"]}})
-restore.raise_for_status()
+for revoked in (True, False):  # the Portal's revoke, then its restore; each raises on an HTTP error
+    certify_client.set_status(row["credentialId"], row["statusListCredentialUrl"], row["statusListIndex"],
+                              row["statusPurpose"], revoked)
 # Certify answers 200 to most failed calls too, so this says only that both calls were answered without an HTTP error.
 print(json.dumps({"student": ctx["student"], "list": row["statusListCredentialUrl"], "index": row["statusListIndex"]}))
 PY
