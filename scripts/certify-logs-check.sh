@@ -62,7 +62,7 @@ from datetime import datetime
 from pathlib import Path
 folder, kind, mark = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3])
 if kind == "app":   # Spring Boot's pattern: 2026-12-09T05:45:34.304Z
-    files, stamp = ["certify.log"], re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)"), None
+    files, stamp = ["certify.log"], re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)")
 else:               # Tomcat's common pattern: [09/Dec/2026:05:45:34 +0000]
     files, stamp = sorted(p.name for p in folder.glob("access_log*")), re.compile(r"\[(\d\d/\w{3}/\d{4}:\d\d:\d\d:\d\d) ([+-]\d{4})\]")
 for name in files:
