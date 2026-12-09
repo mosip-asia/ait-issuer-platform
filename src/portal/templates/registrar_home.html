@@ -1,8 +1,9 @@
 {% extends "base.html" %}
-{% from "_macros.html" import journey_diagram, icon %}
+{% from "_macros.html" import journey_diagram, icon, pager, read_errors, registrar_nav, sortable_tables, state_badge %}
 {% block title %}Registrar | AIT Transcript Demo{% endblock %}
 {% block content %}
 <p class="portal-tag">Registrar portal</p>
+{{ registrar_nav("/registrar") }}
 {{ journey_diagram(["Review\nrequests", "Approve or\nreject", "Student\nclaims VC", "Manage /\nrevoke VCs"]) }}
 <div class="page-header">
   {{ icon('clipboard-list', 28) }}
@@ -76,26 +77,24 @@
     <input type="text" name="value" value="{{ value }}" required>
     <button type="submit" class="btn btn-small">Search</button>
   </form>
-  <p class="subtitle">The search matches the exact value: no partial or case-insensitive matches.</p>
+  {# What differs between the sources, said once: the ledger table, or Certify's API on the dormant page. #}
+  {% if api_source %}
+  {% set rule, matching = "The search matches the exact value: no partial or case-insensitive matches.", "equal to" %}
+  {% set no_tables %}<p class="error">Certify publishes no ldp_vc credential configuration, so there is nothing to search.</p>{% endset %}
+  {% else %}
+  {% set rule, matching = "The search finds the value anywhere in the field, in any case.", "containing" %}
+  {% set no_tables %}<p class="subtitle">Found nothing: no credential has {{ field }} containing "{{ value }}".</p>{% endset %}
+  {% endif %}
+  <p class="subtitle">{{ rule }}</p>
   {% if search_error %}
   <p class="error">{{ search_error }}</p>
   {% endif %}
-  {% if certify_error %}
-  <p class="error">Couldn't reach Certify, so nothing was searched. This doesn't mean the student has no credentials. Try again in a minute. ({{ certify_error }})</p>
-  {% endif %}
-  {% if certify_refused %}
-  <p class="error">Certify answered the search with an error, so nothing is listed. This doesn't mean the student has no credentials. Certify's answer: {{ certify_refused }}</p>
-  {% endif %}
+  {{ read_errors(certify_error, certify_refused, ledger_error, "nothing was searched", "the student has no credentials") }}
   {% if results == [] %}
-  <p class="error">Certify publishes no ldp_vc credential configuration, so there is nothing to search.</p>
+  {{ no_tables }}
   {% elif results %}
-  <p class="filter"><label>Filter by credential ID
+  <p class="filter"><label>Filter this page by credential ID
     <input type="text" id="credential-filter" autocomplete="off" placeholder="part of a credential ID"></label></p>
-  <style>
-    table.sortable th[data-sortable] { cursor: pointer; user-select: none; }
-    table.sortable th[aria-sort="ascending"]::after { content: " \25B2"; }
-    table.sortable th[aria-sort="descending"]::after { content: " \25BC"; }
-  </style>
   {% for table in results %}
   <h3 class="configuration">{{ table.name }}</h3>
   {% if table.rows %}
@@ -105,34 +104,38 @@
         <th data-sortable>Credential ID</th>
         <th data-sortable>Issued</th>
         <th data-sortable>State</th>
+        {% for key in table.columns %}
+        <th data-sortable>{{ key }}</th>
+        {% endfor %}
         <th></th>
       </tr>
     </thead>
     <tbody>
       {% for vc in table.rows %}
+      {% set state = states[vc.status] %}
       <tr>
-        <td><code class="credential-id">{{ vc.credentialId }}</code></td>
-        <td data-sort="{{ vc.issueDate|ledger_time|sort_value }}">{{ vc.issueDate|ledger_time|local_time }}</td>
-        <td>
-          {% if vc.state == REVOKED %}
-          <span class="badge badge-rejected">{{ icon('x-circle', 13) }} Revoked</span>
-          {% elif vc.state == ACTIVE %}
-          <span class="badge badge-approved">{{ icon('check-circle', 13) }} Active</span>
-          {% else %}
-          <span class="badge">Not revocable</span>
-          {% endif %}
-        </td>
+        <td><code class="credential-id">{{ vc.credential_id or "" }}</code></td>
+        <td data-sort="{{ vc.issued|sort_value }}">{{ vc.issued|local_time }}</td>
+        <td>{{ state_badge(state) }}</td>
+        {% for key in table.columns %}
+        <td>{{ vc.indexed.get(key, "") }}</td>
+        {% endfor %}
         <td class="actions">
-          {% if vc.state in (ACTIVE, REVOKED) %}
-          {% set revoking = vc.state == ACTIVE %}
+          {# Certify's status call names the credential: a row without an ID can't be changed. #}
+          {% if vc.credential_id and state in (ACTIVE, REVOKED) %}
+          {% set revoking = state == ACTIVE %}
           <form method="post" action="/registrar/credentials/status"
                 onsubmit="return confirm('{{ 'Revoke' if revoking else 'Restore' }} this credential? Verifiers will {{ 'reject' if revoking else 'accept' }} it from the next minute mark.')">
-            <input type="hidden" name="credential_id" value="{{ vc.credentialId }}">
-            <input type="hidden" name="status_list" value="{{ vc.statusListCredentialUrl }}">
-            <input type="hidden" name="status_index" value="{{ vc.statusListIndex }}">
-            <input type="hidden" name="status_purpose" value="{{ vc.statusPurpose }}">
+            <input type="hidden" name="credential_id" value="{{ vc.credential_id }}">
+            <input type="hidden" name="status_list" value="{{ vc.status.list_id }}">
+            <input type="hidden" name="status_index" value="{{ vc.status.index }}">
+            <input type="hidden" name="status_purpose" value="{{ vc.status.purpose }}">
             <input type="hidden" name="field" value="{{ field }}">
             <input type="hidden" name="value" value="{{ value }}">
+            <input type="hidden" name="return_to" value="{{ search_page }}">
+            {% for name, key in ({}|with_cursor(cursor)).items() %}
+            <input type="hidden" name="{{ name }}" value="{{ key }}">
+            {% endfor %}
             <button type="submit" name="action" value="{{ 'revoke' if revoking else 'restore' }}" class="btn btn-small{% if revoking %} btn-danger{% endif %}">{{ 'Revoke' if revoking else 'Restore' }}</button>
           </form>
           {% endif %}
@@ -142,28 +145,14 @@
     </tbody>
   </table>
   {% else %}
-  <p class="subtitle">Found nothing: no {{ table.name }} has {{ field }} equal to "{{ value }}".</p>
+  <p class="subtitle">Found nothing: no {{ table.name }} has {{ field }} {{ matching }} "{{ value }}".</p>
   {% endif %}
   {% endfor %}
+  {{ pager(search_page, {'field': field, 'value': value}, older, newer) }}
+  {{ sortable_tables() }}
   <script>
-    // Sorting and filtering work on the rows already on the page: nothing goes back to the server.
+    // Filtering works on the rows already on the page: nothing goes back to the server.
     (function () {
-      var tables = document.querySelectorAll('table.sortable');
-      Array.prototype.forEach.call(tables, function (table) {
-        Array.prototype.forEach.call(table.querySelectorAll('th[data-sortable]'), function (th) {
-          th.addEventListener('click', function () {
-            var col = th.cellIndex;
-            var asc = th.getAttribute('aria-sort') !== 'ascending';
-            Array.prototype.forEach.call(table.querySelectorAll('th'), function (h) { h.removeAttribute('aria-sort'); });
-            th.setAttribute('aria-sort', asc ? 'ascending' : 'descending');
-            var body = table.tBodies[0];
-            var key = function (tr) { var td = tr.cells[col]; return td.getAttribute('data-sort') || td.textContent.trim(); };
-            var rows = Array.prototype.slice.call(body.rows);
-            rows.sort(function (a, b) { var x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * (asc ? 1 : -1); });
-            rows.forEach(function (tr) { body.appendChild(tr); });
-          });
-        });
-      });
       document.getElementById('credential-filter').addEventListener('input', function (e) {
         var text = e.target.value.trim();
         Array.prototype.forEach.call(document.querySelectorAll('table.sortable tbody tr'), function (tr) {

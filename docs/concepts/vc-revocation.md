@@ -15,7 +15,12 @@ Revocation acts on one [issued credential](../../CONTEXT.md): one credential Cer
 
 ## Revoke and restore from the Admin Portal
 
-Staff search Certify's ledger by one of the Installation's searchable fields (`PORTAL_SEARCHABLE_FIELDS`, [configuration contract](../project/issuer-v0.1/configuration-contract.md#demo-app)). The Portal shows one table per credential configuration Certify publishes, with each row's state read from the public status list as Verifiers see it: active, revoked, or not revocable (the credential has no status entry). Staff revoke a row, or restore a revoked one, each behind a confirmation. The Portal sends Certify's status call, `POST /v1/certify/credentials/status` with the row's credential ID and status `true` (revoke) or `false` (restore), and then says the change reaches Verifiers at the next minute mark, 0 to 60 seconds later. The Portal keeps no state of its own about the change, and it reads Certify only through its API.
+The Portal's staff pages read Certify's `ledger` table ([The record](#the-record)) directly, as the read-only database role `certify_reader`, which reads six of its columns and nothing else in Certify's database ([configuration contract](../project/issuer-v0.1/configuration-contract.md#the-portals-database-role)):
+
+- **The staff search** finds the rows whose chosen searchable field (`PORTAL_SEARCHABLE_FIELDS`, [configuration contract](../project/issuer-v0.1/configuration-contract.md#demo-app)) contains the typed value, in any case, newest first, 100 to a page. Each page shows one table per credential configuration that has rows on it, with that configuration's indexed values as columns.
+- **The "All credentials" page** lists every row of every configuration in one table, newest first, 100 to a page, with its configuration, credential ID, issue time, state and the searchable fields. Its credential-ID box searches the whole table. A row whose type matches no configuration Certify publishes shows as "Unknown configuration", with its type.
+
+Each row's state is read from the public status list as Verifiers see it: active, revoked, or not revocable (the credential has no status entry). Staff revoke a row of the search, or restore a revoked one, each behind a confirmation. The Portal sends Certify's status call, `POST /v1/certify/credentials/status` with the row's credential ID and status `true` (revoke) or `false` (restore), and then says the change reaches Verifiers at the next minute mark, 0 to 60 seconds later. The Portal keeps no state of its own about the change. Everything else it reads from Certify goes through Certify's API: the issuer metadata, the status lists, and the student side, which still finds a degree's transcripts through Certify's ledger-search API.
 
 Reissuing isn't the Portal's job: a student gets a new issued credential by downloading again.
 
@@ -34,7 +39,7 @@ The record of what was issued, revoked and restored is Certify's own two tables,
 | `ledger` | issue | The credential ID, the issuer, the type string (for the transcript `AitTranscriptCredential,VerifiableCredential`), the issue time (`issuance_date`, UTC stored without a zone), the indexed values (`indexed_attributes`) and the status-list entry |
 | `credential_status_transaction` | revoke or restore | The credential ID, `status_value` (`true` revoke, `false` restore), the status list and index, when it was sent (`cr_dtimes`), and whether the job has published it (`is_processed`, `processed_dtimes`) |
 
-A credential is recorded in the ledger when Certify signs it, before any Wallet prints it, so a failed print still leaves a row. Certify's log at issue names the type, the status list and index, and each indexed value in plain text; the status call logs nothing; the job logs only status-list IDs and counts. To answer "what happened to this credential", read both tables by its credential ID.
+Certify writes a credential's ledger row just before it signs the credential (`CertifyIssuanceServiceImpl` in v0.14.0 stores the row, then adds the proof), so a failed signing still leaves a row, and so does a failed print. The Portal can't tell those rows from credentials a Wallet holds: its staff pages show them all. Certify's log at issue names the type, the status list and index, and each indexed value in plain text; the status call logs nothing; the job logs only status-list IDs and counts. To answer "what happened to this credential", read both tables by its credential ID.
 
 ## What revocation doesn't do
 
