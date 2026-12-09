@@ -73,6 +73,7 @@ CRITICAL_KEYS=(
   "VCGA_BASE_URL"
   "INJI_WEB_URL"
   "INJI_VERIFY_URL"
+  "CERTIFY_DB_PASSWORD"
 )
 
 is_critical() {

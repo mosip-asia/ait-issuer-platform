@@ -228,6 +228,23 @@ fi
 log_info "Starting compose services..."
 docker compose up -d --remove-orphans
 
+# 5b. The Portal's read-only database role, on every run: deploy/base/certify_reader.sql creates certify_reader when
+# missing and sets its password (CERTIFY_DB_PASSWORD, which Compose passes to the database container) and its grants,
+# on a fresh or an existing database. scripts/reader-role-check.sh checks it.
+log_info "Waiting for the database to be healthy..."
+if ! docker compose up -d --wait database; then
+  log_err "The database did not become healthy. Recent logs:"
+  docker compose logs --tail 50 database
+  exit 1
+fi
+log_info "Creating or updating the Portal's read-only database role (certify_reader)..."
+if ! docker compose exec -T database sh -c 'psql -X -q -U "$POSTGRES_USER" -d inji_certify -f -' \
+    < deploy/base/certify_reader.sql; then
+  log_err "Setting up certify_reader failed (deploy/base/certify_reader.sql)."
+  exit 1
+fi
+log_ok "certify_reader is up to date."
+
 # 6. Wait for Inji Certify to initialize
 log_info "Waiting for Inji Certify issuer engine to initialize at ${CERTIFY_URL}..."
 TIMEOUT="${DEPLOY_TIMEOUT:-180}"
