@@ -45,7 +45,7 @@ os.environ["NO_PROXY"] = "127.0.0.1"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from portal import db  # noqa: E402
+from portal import db, fixtures  # noqa: E402
 from portal.main import app  # noqa: E402
 
 PAGE = "/registrar/credentials"
@@ -157,11 +157,11 @@ SOMCHAI = {"tokenSub": "st900002", "registrationNo": "st900002"}
 
 
 def test_every_credential_of_every_configuration_shows_in_one_table_newest_first() -> None:
-    _ledger(
+    _ledger(  # inserted out of date order, so the id alone can't give the order
+        _values("newest", TRANSCRIPT, "2026-12-02 08:03:58.642", NARA, 9),
         _values("nara-old", TRANSCRIPT, "2026-12-01 00:00:00", NARA, 7),
         _values("tie-low-id", TRANSCRIPT, "2026-12-02 00:00:00", SOMCHAI, 8),
         _values("tie-high-id", BADGE, "2026-12-02 00:00:00", {"tokenSub": "st900002"}, None),
-        _values("newest", TRANSCRIPT, "2026-12-02 08:03:58.642", NARA, 9),
     )
     r = _registrar().get(PAGE)
     assert r.status_code == 200, r.text
@@ -264,6 +264,65 @@ def test_the_credential_id_search_pages_by_key_and_keeps_the_search() -> None:
     assert _link(second.text, "Older") is None
 
 
+def test_a_row_of_a_type_no_configuration_has_shows_as_an_unknown_configuration_with_its_type() -> None:
+    _ledger(
+        _values("gone", "RemovedCredential,VerifiableCredential", "2026-12-02 00:00:00", NARA, None),
+        _values("known", TRANSCRIPT, "2026-12-01 00:00:00", NARA, 8),
+    )
+    r = _registrar().get(PAGE)
+    assert _cells(r.text, "gone")[0] == "Unknown configuration (RemovedCredential,VerifiableCredential)", r.text
+    assert _cells(r.text, "gone")[3:] == ["Not revocable", "st900001", "st900001"]
+    assert _cells(r.text, "known")[0] == "AIT Transcript"
+
+
+def _database_down() -> None:
+    pg.superuser_sql("ALTER ROLE certify_reader NOLOGIN")
+
+
+def _database_up() -> None:
+    pg.superuser_sql("ALTER ROLE certify_reader LOGIN")
+
+
+def test_an_unreadable_database_says_so_and_not_that_nothing_was_issued() -> None:
+    _ledger(_values("nara-1", TRANSCRIPT, "2026-12-02 00:00:00", NARA, 7))
+    c = _registrar()
+    _database_down()
+    try:
+        r = c.get(PAGE)
+    finally:
+        _database_up()
+    assert r.status_code == 200
+    assert r.text.count("The credential list can't be read right now") == 1, r.text
+    assert "No credential has been issued" not in r.text and "Found nothing" not in r.text
+    assert "reach Certify" not in r.text and _ids(r.text) == []
+
+
+def test_certify_down_says_so_and_not_that_nothing_was_issued() -> None:
+    _ledger(_values("nara-1", TRANSCRIPT, "2026-12-02 00:00:00", NARA, 7))
+    c = _registrar()
+    FakeCertify.metadata_down = True
+    try:
+        r = c.get(PAGE)
+    finally:
+        FakeCertify.metadata_down = False
+    assert r.status_code == 200
+    assert r.text.count("Couldn't reach Certify") == 1, r.text
+    assert "No credential has been issued" not in r.text and "can't be read" not in r.text and _ids(r.text) == []
+
+
+def test_the_page_needs_the_registrar_sign_in_and_the_staff_navigation_links_it() -> None:
+    _ledger(_values("nara-1", TRANSCRIPT, "2026-12-02 00:00:00", NARA, 7))
+    r = TestClient(app).get(PAGE, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/registrar/login", r.headers
+    student = TestClient(app)
+    student.post("/student/login", data={"persona_id": fixtures.list_students()[0]["id"]})
+    assert student.get("/student", follow_redirects=False).status_code == 200  # signed in, as a student
+    assert student.get(PAGE, follow_redirects=False).headers["location"] == "/registrar/login"
+    c = _registrar()
+    assert '<a href="/registrar/credentials">All credentials</a>' in c.get("/registrar").text
+    assert '<a href="/registrar">Requests and search</a>' in c.get(PAGE).text
+
+
 def main() -> None:
     test_every_credential_of_every_configuration_shows_in_one_table_newest_first()
     test_an_empty_ledger_says_nothing_was_issued()
@@ -273,6 +332,10 @@ def main() -> None:
     test_a_broken_page_key_is_refused()
     test_the_credential_id_search_covers_the_whole_table_in_any_case()
     test_the_credential_id_search_pages_by_key_and_keeps_the_search()
+    test_a_row_of_a_type_no_configuration_has_shows_as_an_unknown_configuration_with_its_type()
+    test_an_unreadable_database_says_so_and_not_that_nothing_was_issued()
+    test_certify_down_says_so_and_not_that_nothing_was_issued()
+    test_the_page_needs_the_registrar_sign_in_and_the_staff_navigation_links_it()
     print("portal/test_all_credentials.py: all tests passed")
 
 
