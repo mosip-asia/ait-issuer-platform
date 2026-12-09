@@ -19,6 +19,7 @@ import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -38,7 +39,8 @@ os.environ["PORTAL_TIME_ZONE"] = "Asia/Tokyo"
 os.environ["PORTAL_SEARCHABLE_FIELDS"] = "tokenSub,registrationNo"
 os.environ["CERTIFY_BASE_URL"] = f"http://127.0.0.1:{PORT}/v1/certify"
 os.environ["CERTIFY_DID_URL"] = f"http://127.0.0.1:{PORT}/.well-known/did.json"
-# The Portal's database settings: it refuses to start without them. Nothing here reads the database.
+# The Portal's database settings: it refuses to start without them. No database is there: the staff search page a
+# revoke returns to shows the database error, which no test here reads.
 os.environ["CERTIFY_DB_HOST"] = "database"
 os.environ["CERTIFY_DB_NAME"] = "inji_certify"
 os.environ["CERTIFY_DB_USER"] = "certify_reader"
@@ -389,6 +391,12 @@ def test_an_active_row_offers_revoke_a_revoked_row_restore_and_a_not_revocable_r
     assert _row_html(transcript, "aaaa1111").count("confirm(") == 1
 
 
+def _search_of(location: str) -> dict[str, str]:
+    path, _, query = location.partition("?")
+    assert path == "/registrar", location
+    return {k: v for k, v in parse_qsl(query) if k in ("field", "value")}
+
+
 def _act(c: TestClient, cid: str, action: str):
     page = c.get(API_SEARCH, params=SEARCH).text
     CERTIFY.forget()
@@ -402,14 +410,13 @@ def test_revoke_sends_status_true_for_the_chosen_credential_only_and_shows_the_n
     assert r.status_code == 303
     assert [(x["credentialId"], x["status"]) for x in FakeCertify.status_calls] == [
         ("https://ait.example/credential/bbbb2222", True)], FakeCertify.status_calls
-    FakeCertify.searches.clear()
-    back = c.get(r.headers["location"])  # the redirect carries the same search
-    assert [x["indexedAttributesEquals"] for x in FakeCertify.searches] == [{"tokenSub": "st900001"}] * 2
+    # The redirect carries the same search, to the staff search on the ledger (test_ledger_search.py shows its rows).
+    assert _search_of(r.headers["location"]) == SEARCH, r.headers["location"]
+    back = c.get(r.headers["location"])
     assert "0 to 60 seconds from now" in back.text, back.text
     # The notice stays on the page: no toast that fades out or removes itself.
     assert "toast" not in back.text and "setTimeout" not in back.text, back.text
     assert "happen" not in back.text
-    assert "aaaa1111" in back.text  # the student's other credentials are still listed, untouched
 
 
 def test_restore_sends_status_false_for_the_chosen_credential_only_and_shows_the_notice() -> None:
@@ -441,7 +448,7 @@ def test_a_refused_status_call_shows_certifys_answer_says_nothing_changed_and_no
     assert "credential_already_revoked_xyz" in back.text, back.text
     assert "didn&#39;t happen" in back.text or "didn't happen" in back.text
     assert "0 to 60 seconds" not in back.text
-    assert "bbbb2222" in back.text  # back on the same search
+    assert _search_of(r.headers["location"]) == SEARCH  # back on the same search
 
 
 def test_an_unreachable_certify_says_the_change_did_not_happen_and_no_notice() -> None:

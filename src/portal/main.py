@@ -194,15 +194,26 @@ def registrar_login_post(
     return response
 
 
-def _api_search(field: str, value: str) -> dict:
+def _ledger_search(field: str, value: str, older: ledger.PageKey | None, newer: ledger.PageKey | None) -> dict:
+    """The staff search: one page of the ledger table's rows whose field contains the value in any case, newest first,
+    grouped into one table per configuration that has rows on the page, in the order Certify publishes them."""
+    configurations = certify_client.credential_configurations()
+    page = ledger.read_page(LEDGER_DATABASE, {c["type"]: c["name"] for c in configurations}, field, value, older, newer)
+    shown = {row.configuration for row in page.rows}
+    names = [c["name"] for c in configurations if c["name"] in shown]
+    return {"results": credentials.tables(page.rows, names), "rows": page.rows, "older": page.older,
+            "newer": page.newer}
+
+
+def _api_search(field: str, value: str, older: ledger.PageKey | None, newer: ledger.PageKey | None) -> dict:
     """PR 30's staff search through Certify's ledger-search API: one exact-value search per configuration, so every
-    configuration gets a table, empty or not."""
+    configuration gets a table, empty or not. Certify doesn't page, so the page keys are not used."""
     configurations = certify_client.credential_configurations()
     rows = [row for c in configurations for row in certify_client.search_rows(c, field, value)]
     return {"results": credentials.tables(rows, [c["name"] for c in configurations]), "rows": rows, "exact": True}
 
 
-def _registrar_page(request: Request, field: str, value: str, search: Callable[[str, str], dict]):
+def _registrar_page(request: Request, field: str, value: str, older: str, newer: str, search: Callable[..., dict]):
     """The registrar's page: the request queue, and the staff search, which the search function fills."""
     registrar_id = auth.get_registrar_id(request)
     if not registrar_id:
@@ -222,40 +233,53 @@ def _registrar_page(request: Request, field: str, value: str, search: Callable[[
         "field": field or SEARCHABLE_FIELDS[0],
         "value": value,
         "results": None,
+        "rows": [],
         "states": {},
+        "older": None,
+        "newer": None,
+        # The page the registrar is on, which revoke and restore return to.
+        "page_from": ("older", older) if older else ("newer", newer) if newer else None,
         "exact": False,
         "search_error": None,
+        "ledger_error": None,
         "certify_error": None,
         "certify_refused": None,
         "action_error": request.query_params.get("action_error"),
         "notice": request.query_params.get("notice"),
     }
+    try:
+        keys = {name: ledger.page_key(key) if key else None for name, key in (("older", older), ("newer", newer))}
+    except ValueError:
+        keys = None
     if field and field not in SEARCHABLE_FIELDS:
         context["search_error"] = f"{field!r} isn't a searchable field. Choose one from the list."
+    elif keys is None:
+        context["search_error"] = "That page link is broken. Search again."
     elif field and value:
         try:
-            found = search(field, value)
+            found = search(field, value, **keys)
             states = certify_client.states(row.status for row in found["rows"])
             context.update(found, states=states)
         except certify_client.CertifyUnavailableError as exc:
             context["certify_error"] = str(exc)
         except certify_client.CertifyRefusedError as exc:
             context["certify_refused"] = str(exc)
+        except ledger.LedgerUnavailableError as exc:
+            context["ledger_error"] = str(exc)
     return TEMPLATES.TemplateResponse(request, "registrar_home.html", context,
                                       status_code=400 if context["search_error"] else 200)
 
 
 @app.get("/registrar", response_model=None)
-def registrar_home(request: Request, field: str = "", value: str = ""):
-    return _registrar_page(request, field, value, _api_search)
+def registrar_home(request: Request, field: str = "", value: str = "", older: str = "", newer: str = ""):
+    return _registrar_page(request, field, value, older, newer, _ledger_search)
 
 
 # PR 30's staff search through Certify's API, kept for the revert: no page links here. To switch back, point
-# registrar_home at _api_search
-# (docs/project/issuer-v0.1/configuration-contract.md lists the revert).
+# registrar_home at _api_search (docs/project/issuer-v0.1/configuration-contract.md lists the revert).
 @app.get("/registrar/api-search", response_model=None)
 def registrar_api_search(request: Request, field: str = "", value: str = ""):
-    return _registrar_page(request, field, value, _api_search)
+    return _registrar_page(request, field, value, "", "", _api_search)
 
 
 @app.post("/registrar/credentials/status")
@@ -268,13 +292,17 @@ def registrar_set_status(
     status_purpose: str = Form(...),
     field: str = Form(...),
     value: str = Form(...),
+    older: str = Form(""),
+    newer: str = Form(""),
 ) -> RedirectResponse:
-    """Revoke or restore one credential, then return to the search the registrar was on."""
+    """Revoke or restore one credential, then return to the search and page the registrar was on."""
+    page = {name: key for name, key in (("older", older), ("newer", newer)) if key}
+    search = {"field": field, "value": value, **page}
     if not auth.get_registrar_id(request):
         return _redirect("/registrar/login")
     if action not in ("revoke", "restore"):
         outcome = {"action_error": f"{action!r} isn't an action: revoke or restore. The change didn't happen."}
-        return _redirect("/registrar?" + urlencode({"field": field, "value": value, **outcome}))
+        return _redirect("/registrar?" + urlencode({**search, **outcome}))
     try:
         certify_client.set_status(credential_id, status_list, status_index, status_purpose, action == "revoke")
         outcome = {"notice": STATUS_NOTICE}
@@ -282,7 +310,7 @@ def registrar_set_status(
         outcome = {"action_error": f"Certify refused to {action} it: {exc}. The change didn't happen."}
     except certify_client.CertifyUnavailableError as exc:
         outcome = {"action_error": f"Couldn't reach Certify to {action} it: {exc}. The change didn't happen."}
-    return _redirect("/registrar?" + urlencode({"field": field, "value": value, **outcome}))
+    return _redirect("/registrar?" + urlencode({**search, **outcome}))
 
 
 @app.post("/registrar/requests/{student_id}/{degree_id}/approve")

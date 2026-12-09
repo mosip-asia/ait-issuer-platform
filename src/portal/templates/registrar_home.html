@@ -90,10 +90,15 @@
   {% if certify_refused %}
   <p class="error">Certify answered the search with an error, so nothing is listed. This doesn't mean the student has no credentials. Certify's answer: {{ certify_refused }}</p>
   {% endif %}
-  {% if results == [] %}
+  {% if ledger_error %}
+  <p class="error">The credential list can't be read right now, so nothing was searched. This doesn't mean the student has no credentials. Try again in a minute. ({{ ledger_error }})</p>
+  {% endif %}
+  {% if exact and results == [] %}
   <p class="error">Certify publishes no ldp_vc credential configuration, so there is nothing to search.</p>
+  {% elif results is not none and not exact and not rows %}
+  <p class="subtitle">Found nothing: no credential has {{ field }} containing "{{ value }}".</p>
   {% elif results %}
-  <p class="filter"><label>Filter by credential ID
+  <p class="filter"><label>Filter this page by credential ID
     <input type="text" id="credential-filter" autocomplete="off" placeholder="part of a credential ID"></label></p>
   <style>
     table.sortable th[data-sortable] { cursor: pointer; user-select: none; }
@@ -109,6 +114,9 @@
         <th data-sortable>Credential ID</th>
         <th data-sortable>Issued</th>
         <th data-sortable>State</th>
+        {% for key in table.columns %}
+        <th data-sortable>{{ key }}</th>
+        {% endfor %}
         <th></th>
       </tr>
     </thead>
@@ -127,6 +135,9 @@
           <span class="badge">Not revocable</span>
           {% endif %}
         </td>
+        {% for key in table.columns %}
+        <td>{{ vc.indexed.get(key, "") }}</td>
+        {% endfor %}
         <td class="actions">
           {% if state in (ACTIVE, REVOKED) %}
           {% set revoking = state == ACTIVE %}
@@ -138,6 +149,9 @@
             <input type="hidden" name="status_purpose" value="{{ vc.status.purpose }}">
             <input type="hidden" name="field" value="{{ field }}">
             <input type="hidden" name="value" value="{{ value }}">
+            {% if page_from %}
+            <input type="hidden" name="{{ page_from[0] }}" value="{{ page_from[1] }}">
+            {% endif %}
             <button type="submit" name="action" value="{{ 'revoke' if revoking else 'restore' }}" class="btn btn-small{% if revoking %} btn-danger{% endif %}">{{ 'Revoke' if revoking else 'Restore' }}</button>
           </form>
           {% endif %}
@@ -150,6 +164,12 @@
   <p class="subtitle">Found nothing: no {{ table.name }} has {{ field }} equal to "{{ value }}".</p>
   {% endif %}
   {% endfor %}
+  {% if older or newer %}
+  <p class="pager">
+    {% if newer %}<a href="/registrar?{{ {'field': field, 'value': value, 'newer': newer}|urlencode }}">Newer</a>{% endif %}
+    {% if older %}<a href="/registrar?{{ {'field': field, 'value': value, 'older': older}|urlencode }}">Older</a>{% endif %}
+  </p>
+  {% endif %}
   <script>
     // Sorting and filtering work on the rows already on the page: nothing goes back to the server.
     (function () {

@@ -5,7 +5,16 @@ The role reads only the ledger columns the Portal shows. scripts/deploy.sh creat
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+import psycopg
+
+from portal import times
+from portal.credentials import CredentialRow, StatusEntry
 
 # Where the database is and who the Portal connects as, set in deploy/<installation>/portal.env, with psycopg's name for
 # each. No default: the Portal refuses to start without one (connection_settings).
@@ -14,6 +23,13 @@ ENV_FILE_SETTINGS = {"CERTIFY_DB_HOST": "host", "CERTIFY_DB_NAME": "dbname", "CE
 PASSWORD_SETTING = "CERTIFY_DB_PASSWORD"
 # The role deploy/base/certify_reader.sql creates, and the database it reads.
 READER, DATABASE = "certify_reader", "inji_certify"
+
+PAGE_SIZE = 100
+CONNECT_TIMEOUT_S = 5
+STATEMENT_TIMEOUT_MS = 10_000
+UNKNOWN_CONFIGURATION = "Unknown configuration"
+# Where a page starts: the issue date and id of the row just before it, in the direction read.
+PageKey = tuple[datetime, int]
 
 
 def connection_settings(environ: Mapping[str, str]) -> dict[str, str]:
@@ -24,3 +40,93 @@ def connection_settings(environ: Mapping[str, str]) -> dict[str, str]:
     if not environ.get(PASSWORD_SETTING):
         raise RuntimeError(f"{PASSWORD_SETTING} is not set: set it in .env, which Compose passes to the Portal")
     return {**{arg: environ[setting] for setting, arg in ENV_FILE_SETTINGS.items()}, "password": environ[PASSWORD_SETTING]}
+
+
+class LedgerUnavailableError(Exception):
+    """The ledger table could not be read: the database is unreachable, refused the role, or timed out."""
+
+
+@dataclass(frozen=True)
+class Page:
+    """One page of ledger rows, newest first, with the keys of the pages either side (None: there is none)."""
+
+    rows: list[CredentialRow]
+    older: str | None
+    newer: str | None
+
+
+def contains_pattern(value: str) -> str:
+    r"""An ILIKE pattern (escape character \) that finds the value anywhere, with its \, % and _ matched literally."""
+    return "%" + value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def page_key(key: str) -> PageKey:
+    """The issue date and id a page key names. Raises ValueError for anything else."""
+    issued, _, row_id = key.rpartition("~")
+    return datetime.fromisoformat(issued), int(row_id)
+
+
+def _key(issued: datetime, row_id: int) -> str:
+    return f"{issued.isoformat()}~{row_id}"
+
+
+def _text(value: Any) -> str:
+    """An indexed value as staff read it: text as stored, a list joined with ", ", anything else as JSON."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return ", ".join(_text(item) for item in value)
+    return json.dumps(value)
+
+
+def _row(record: tuple, configurations: Mapping[str, str]) -> CredentialRow:
+    _, credential_id, issuance_date, credential_type, indexed, status_details = record
+    entry = status_details[0] if status_details else None
+    return CredentialRow(
+        configuration=configurations.get(credential_type) or f"{UNKNOWN_CONFIGURATION} ({credential_type})",
+        credential_id=credential_id,
+        issued=times.ledger_timestamp(issuance_date),
+        status=None if entry is None else StatusEntry(entry["status_list_credential_id"], entry["status_list_index"],
+                                                      entry["status_purpose"]),
+        indexed={key: _text(value) for key, value in (indexed or {}).items()},
+    )
+
+
+def read_page(settings: Mapping[str, str], configurations: Mapping[str, str], field: str | None = None,
+              value: str = "", older: PageKey | None = None, newer: PageKey | None = None) -> Page:
+    """One page of ledger rows, newest first (issuance_date, then id), PAGE_SIZE at most. With a field, only rows whose
+    indexed value for it contains the value, in any case. older and newer are page keys (page_key): the rows just
+    older than one, or just newer. configurations maps each type string to its configuration's name."""
+    conditions, params = [], {}
+    if field is not None:
+        conditions.append("indexed_attributes ->> %(field)s ILIKE %(pattern)s ESCAPE '\\'")
+        params.update(field=field, pattern=contains_pattern(value))
+    going_newer = newer is not None and older is None
+    if older is not None or going_newer:
+        conditions.append(f"(issuance_date, id) {'>' if going_newer else '<'} (%(at)s, %(id)s)")
+        params.update(at=(newer if going_newer else older)[0], id=(newer if going_newer else older)[1])
+    direction = "ASC" if going_newer else "DESC"
+    query = ("SELECT id, credential_id, issuance_date, credential_type, indexed_attributes, credential_status_details "
+             "FROM certify.ledger" + (" WHERE " + " AND ".join(conditions) if conditions else "")
+             + f" ORDER BY issuance_date {direction}, id {direction} LIMIT {PAGE_SIZE + 1}")
+    try:
+        with psycopg.connect(**settings, connect_timeout=CONNECT_TIMEOUT_S,
+                             options=f"-c statement_timeout={STATEMENT_TIMEOUT_MS}") as conn:
+            records = conn.execute(query, params).fetchall()
+    except psycopg.Error as exc:
+        raise LedgerUnavailableError(str(exc).strip()) from exc
+    more = len(records) > PAGE_SIZE  # one row past the page: there is a page beyond it, in the direction read
+    records = records[:PAGE_SIZE]
+    if going_newer:
+        records.reverse()
+    if not records:
+        return Page([], None, None)
+    newest, oldest = records[0], records[-1]
+    # Coming from a key, the key's own row lies on the side we came from, so that side has a page.
+    has_older = more if not going_newer else True
+    has_newer = more if going_newer else older is not None
+    return Page(
+        rows=[_row(record, configurations) for record in records],
+        older=_key(oldest[2], oldest[0]) if has_older else None,
+        newer=_key(newest[2], newest[0]) if has_newer else None,
+    )
