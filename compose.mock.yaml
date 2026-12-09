@@ -15,6 +15,9 @@ name: ${COMPOSE_PROJECT_NAME}-mock
 networks:
   mock-network:
     name: ${COMPOSE_PROJECT_NAME}-mock-net
+  # Certify's network (compose.certify.yaml), named again here so the Portal reaches certify-nginx's internal API.
+  certify-network:
+    name: ${COMPOSE_PROJECT_NAME}-certify-net
 
 services:
   keycloak:
@@ -63,13 +66,13 @@ services:
       - "vdr.localhost:host-gateway"
       - "vcga.localhost:host-gateway"
     environment:
-      - AIT_DEMO_DB=/demo/.demo-state/demo_requests.db
       - INJI_WEB_URL=${INJI_WEB_URL}
       - INJI_VERIFY_URL=${INJI_VERIFY_URL}
       - CERTIFY_PUBLIC_BASE_URL=${CERTIFY_PUBLIC_BASE_URL}
       - INSTALLATION=${INSTALLATION}
     env_file:
       - ./deploy/${INSTALLATION}/authorization-server.env
+      - ./deploy/${INSTALLATION}/portal.env
     volumes:
       - ./src/portal:/app/src/portal
       - ./scripts:/app/scripts
@@ -81,6 +84,7 @@ services:
       - "traefik.http.services.portal.loadbalancer.server.port=4100"
     networks:
       - mock-network
+      - certify-network
 
   gateway:
     profiles:
