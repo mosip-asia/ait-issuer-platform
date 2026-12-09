@@ -38,6 +38,9 @@ PORTAL = "http://portal.localhost"
 VERIFIER = "http://verifier.localhost/v1/verify/v2/vc-verification"
 REGISTRAR = "registrar-001"  # the Portal's registrar persona (src/portal/fixtures.py)
 SEARCH_FIELD = "tokenSub"
+# The staff search looks in one configuration at a time: the transcript's, the one the check prints. Its type string, as
+# the Portal names a configuration (its credential_definition types, sorted and comma-joined).
+SEARCH_CONFIGURATION = "AitTranscriptCredential,VerifiableCredential"
 LIMIT = 70  # seconds from the Portal's answer to the Verifier's: the spec's bound for Certify's minute job
 RESTORE_LIMIT = 90  # the same for a restore, with more room: a slow job run shouldn't fail the check
 POLL = 5  # seconds between the Verifier's answers while waiting; each one fetches w3id.org's contexts
@@ -200,7 +203,8 @@ class Portal:
                                        "docker compose --profile portal-gateway up -d demo-app")
 
     def find(self, student: str, credential_id: str) -> dict:
-        resp = self._call("search", "GET", "/registrar", params={"field": SEARCH_FIELD, "value": student})
+        search = {"configuration": SEARCH_CONFIGURATION, "field": SEARCH_FIELD, "value": student}
+        resp = self._call("search", "GET", "/registrar", params=search)
         form = status_form(resp.text, credential_id) if resp.status_code == 200 else None
         if not form:
             error = re.search(r'<p class="error">([^<]*)', resp.text)

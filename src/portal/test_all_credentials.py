@@ -49,12 +49,14 @@ def test_every_credential_of_every_configuration_shows_in_one_table_newest_first
     r = registrar().get(PAGE)
     assert r.status_code == 200, r.text
     assert r.text.count("<table") == 1, r.text
-    assert _headers(r.text) == ["Configuration", "Credential ID", "Issued", "State", "tokenSub", "registrationNo"]
+    # The columns are every indexed key the ledger holds, by name: no setting names them.
+    assert _headers(r.text) == ["Configuration", "Credential ID", "Issued", "State", "fullName", "registrationNo",
+                                "tokenSub"], _headers(r.text)
     assert ids(r.text) == ["newest", "tie-high-id", "tie-low-id", "nara-old"], ids(r.text)
     assert _cells(r.text, "newest") == ["AIT Transcript", "https://ait.example/credential/newest", "2026-12-02 17:03 JST",
-                                        "Active", "st900001", "st900001"], _cells(r.text, "newest")
+                                        "Active", "Nara Madeup", "st900001", "st900001"], _cells(r.text, "newest")
     assert _cells(r.text, "tie-high-id")[0] == "Example Badge"
-    assert _cells(r.text, "tie-high-id")[3:] == ["Not revocable", "st900002", ""]  # no registrationNo: empty
+    assert _cells(r.text, "tie-high-id")[3:] == ["Not revocable", "", "", "st900002"]  # missing values: empty
     assert _cells(r.text, "nara-old")[3] == "Revoked"
     assert FakeCertify.status_list_fetches == [LIST], FakeCertify.status_list_fetches  # once per page load
 
@@ -115,27 +117,60 @@ def test_a_broken_page_key_is_refused() -> None:
     assert ids(both.text) == []
 
 
+def _options(html: str) -> list[str]:
+    select = html.split('<select name="field"', 1)[1].split("</select>", 1)[0]
+    return re.findall(r'<option value="([^"]*)"', select)
+
+
+def test_the_field_list_is_the_credential_id_then_every_indexed_key_the_ledger_holds() -> None:
+    ledger(
+        values("t1", TRANSCRIPT, "2026-12-02 00:00:00", NARA, 7),
+        values("b1", BADGE, "2026-12-01 00:00:00", {"tokenSub": "st900002", "level": 3}, None),
+    )
+    r = registrar().get(PAGE)
+    assert _options(r.text) == ["credential_id", "fullName", "level", "registrationNo", "tokenSub"], _options(r.text)
+
+
+def test_a_field_search_covers_every_configuration_in_any_case() -> None:
+    ledger(
+        values("t1", TRANSCRIPT, "2026-12-02 00:00:00", NARA, 7),
+        values("b1", BADGE, "2026-12-01 00:00:00", {"tokenSub": "st900001"}, None),
+        values("t2", TRANSCRIPT, "2026-12-03 00:00:00", SOMCHAI, 8),
+    )
+    r = registrar().get(PAGE, params={"field": "tokenSub", "value": "T900001"})
+    assert r.status_code == 200, r.text
+    assert ids(r.text) == ["t1", "b1"], ids(r.text)
+
+
+def test_a_field_no_issued_credential_carries_is_refused() -> None:
+    ledger(values("t1", TRANSCRIPT, "2026-12-02 00:00:00", NARA, 7))
+    r = registrar().get(PAGE, params={"field": "dateOfBirth", "value": "1999"})
+    assert r.status_code == 400
+    assert "isn&#39;t a field of any issued credential" in r.text, r.text
+    assert ids(r.text) == []
+
+
 def test_the_credential_id_search_covers_the_whole_table_in_any_case() -> None:
     ledger(*many(101))
     c = registrar()
     assert "n000" not in ids(c.get(PAGE).text)  # not on page 1
-    r = c.get(PAGE, params={"credential_id": " N000 "})
+    r = c.get(PAGE, params={"field": "credential_id", "value": " N000 "})
     assert r.status_code == 200, r.text
     assert ids(r.text) == ["n000"], ids(r.text)
-    assert 'name="credential_id" value="N000"' in r.text, r.text  # the box keeps what was searched
-    nothing = c.get(PAGE, params={"credential_id": "n_00"})  # _ is matched literally, not as any one character
+    assert 'name="value" value="N000"' in r.text, r.text  # the box keeps what was searched
+    nothing = c.get(PAGE, params={"field": "credential_id", "value": "n_00"})  # _ is literal, not any one character
     assert ids(nothing.text) == [], ids(nothing.text)
-    assert 'Found nothing: no credential ID contains "n_00".' in nothing.text, nothing.text
+    assert 'Found nothing: no credential has credential_id containing "n_00".' in nothing.text, nothing.text
     assert "No credential has been issued yet." not in nothing.text
 
 
 def test_the_credential_id_search_pages_by_key_and_keeps_the_search() -> None:
     ledger(*many(101, attrs=NARA), values("other", TRANSCRIPT, "2026-11-01 00:00:00", SOMCHAI, None))
     c = registrar()
-    first = c.get(PAGE, params={"credential_id": "CREDENTIAL/N"})
+    first = c.get(PAGE, params={"field": "credential_id", "value": "CREDENTIAL/N"})
     assert len(ids(first.text)) == 100
     older = _link(first.text, "Older")
-    assert older is not None and older["credential_id"] == "CREDENTIAL/N", older
+    assert older is not None and (older["field"], older["value"]) == ("credential_id", "CREDENTIAL/N"), older
     second = c.get(PAGE, params=older)
     assert ids(second.text) == ["n000"], ids(second.text)  # "other" doesn't match
     assert _link(second.text, "Older") is None
@@ -148,7 +183,7 @@ def test_a_row_of_a_type_no_configuration_has_shows_as_an_unknown_configuration_
     )
     r = registrar().get(PAGE)
     assert _cells(r.text, "gone")[0] == "Unknown configuration (RemovedCredential,VerifiableCredential)", r.text
-    assert _cells(r.text, "gone")[3:] == ["Not revocable", "st900001", "st900001"]
+    assert _cells(r.text, "gone")[3:] == ["Not revocable", "Nara Madeup", "st900001", "st900001"]
     assert _cells(r.text, "known")[0] == "AIT Transcript"
 
 
@@ -198,6 +233,9 @@ def main() -> None:
     test_101_credentials_page_by_key_both_ways()
     test_a_credential_issued_between_pages_is_neither_repeated_nor_skipped()
     test_a_broken_page_key_is_refused()
+    test_the_field_list_is_the_credential_id_then_every_indexed_key_the_ledger_holds()
+    test_a_field_search_covers_every_configuration_in_any_case()
+    test_a_field_no_issued_credential_carries_is_refused()
     test_the_credential_id_search_covers_the_whole_table_in_any_case()
     test_the_credential_id_search_pages_by_key_and_keeps_the_search()
     test_a_row_of_a_type_no_configuration_has_shows_as_an_unknown_configuration_with_its_type()

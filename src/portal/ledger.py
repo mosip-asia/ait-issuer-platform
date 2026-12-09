@@ -95,13 +95,36 @@ def _row(record: tuple, configurations: Mapping[str, str]) -> CredentialRow:
     )
 
 
+def _fetch(settings: Mapping[str, str], query: str, params: Mapping[str, object]) -> list[tuple]:
+    try:
+        with psycopg.connect(**settings, connect_timeout=CONNECT_TIMEOUT_S,
+                             options=f"-c statement_timeout={STATEMENT_TIMEOUT_MS}") as conn:
+            return conn.execute(query, params).fetchall()
+    except psycopg.Error as exc:
+        raise LedgerUnavailableError(str(exc).strip()) from exc
+
+
+def indexed_keys(settings: Mapping[str, str], credential_type: str | None = None) -> list[str]:
+    """Every indexed key the ledger's rows carry, by name: of one type string's rows, or of every row (None). These are
+    the fields staff can search: Certify writes only the values its indexed-mappings pick, so no other field exists."""
+    condition = " AND credential_type = %(type)s" if credential_type is not None else ""
+    records = _fetch(settings, "SELECT DISTINCT jsonb_object_keys(indexed_attributes) AS key FROM certify.ledger "
+                               f"WHERE jsonb_typeof(indexed_attributes) = 'object'{condition} ORDER BY key",
+                     {"type": credential_type})
+    return [key for (key,) in records]
+
+
 def read_page(settings: Mapping[str, str], configurations: Mapping[str, str], cursor: Cursor | None = None,
-              field: str | None = None, value: str = "", credential_id: str | None = None) -> Page:
+              field: str | None = None, value: str = "", credential_id: str | None = None,
+              credential_type: str | None = None) -> Page:
     """One page of ledger rows, newest first (issuance_date, then id), PAGE_SIZE at most, from the cursor (None: the
     newest page). With a field, only rows whose indexed value for it, as the page shows it, contains the value, in any
-    case; with a credential_id, only rows whose credential ID contains it, in any case. configurations maps each type
-    string to its configuration's name."""
+    case; with a credential_id, only rows whose credential ID contains it, in any case; with a credential_type, only
+    that type string's rows. configurations maps each type string to its configuration's name."""
     conditions, params = [], {}
+    if credential_type is not None:
+        conditions.append("credential_type = %(type)s")
+        params.update(type=credential_type)
     if field is not None:
         conditions.append(f"{_text('(indexed_attributes -> %(field)s)')} ILIKE %(pattern)s ESCAPE '\\'")
         params.update(field=field, pattern=contains_pattern(value))
@@ -116,12 +139,7 @@ def read_page(settings: Mapping[str, str], configurations: Mapping[str, str], cu
     query = (f"SELECT id, credential_id, issuance_date, credential_type, {_INDEXED_TEXT}, credential_status_details "
              "FROM certify.ledger" + (" WHERE " + " AND ".join(conditions) if conditions else "")
              + f" ORDER BY issuance_date {direction}, id {direction} LIMIT {PAGE_SIZE + 1}")
-    try:
-        with psycopg.connect(**settings, connect_timeout=CONNECT_TIMEOUT_S,
-                             options=f"-c statement_timeout={STATEMENT_TIMEOUT_MS}") as conn:
-            records = conn.execute(query, params).fetchall()
-    except psycopg.Error as exc:
-        raise LedgerUnavailableError(str(exc).strip()) from exc
+    records = _fetch(settings, query, params)
     more = len(records) > PAGE_SIZE  # one row past the page: there is a page beyond it, in the direction read
     records = records[:PAGE_SIZE]
     if going_newer:
