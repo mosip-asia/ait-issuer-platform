@@ -1,8 +1,9 @@
 {% extends "base.html" %}
-{% from "_macros.html" import journey_diagram, icon %}
+{% from "_macros.html" import journey_diagram, icon, registrar_nav, sortable_tables, state_badge %}
 {% block title %}Registrar | AIT Transcript Demo{% endblock %}
 {% block content %}
 <p class="portal-tag">Registrar portal</p>
+{{ registrar_nav("/registrar") }}
 {{ journey_diagram(["Review\nrequests", "Approve or\nreject", "Student\nclaims VC", "Manage /\nrevoke VCs"]) }}
 <div class="page-header">
   {{ icon('clipboard-list', 28) }}
@@ -100,11 +101,6 @@
   {% elif results %}
   <p class="filter"><label>Filter this page by credential ID
     <input type="text" id="credential-filter" autocomplete="off" placeholder="part of a credential ID"></label></p>
-  <style>
-    table.sortable th[data-sortable] { cursor: pointer; user-select: none; }
-    table.sortable th[aria-sort="ascending"]::after { content: " \25B2"; }
-    table.sortable th[aria-sort="descending"]::after { content: " \25BC"; }
-  </style>
   {% for table in results %}
   <h3 class="configuration">{{ table.name }}</h3>
   {% if table.rows %}
@@ -126,15 +122,7 @@
       <tr>
         <td><code class="credential-id">{{ vc.credential_id or "" }}</code></td>
         <td data-sort="{{ vc.issued|sort_value }}">{{ vc.issued|local_time }}</td>
-        <td>
-          {% if state == REVOKED %}
-          <span class="badge badge-rejected">{{ icon('x-circle', 13) }} Revoked</span>
-          {% elif state == ACTIVE %}
-          <span class="badge badge-approved">{{ icon('check-circle', 13) }} Active</span>
-          {% else %}
-          <span class="badge">Not revocable</span>
-          {% endif %}
-        </td>
+        <td>{{ state_badge(state) }}</td>
         {% for key in table.columns %}
         <td>{{ vc.indexed.get(key, "") }}</td>
         {% endfor %}
@@ -170,25 +158,10 @@
     {% if older %}<a href="/registrar?{{ {'field': field, 'value': value, 'older': older}|urlencode }}">Older</a>{% endif %}
   </p>
   {% endif %}
+  {{ sortable_tables() }}
   <script>
-    // Sorting and filtering work on the rows already on the page: nothing goes back to the server.
+    // Filtering works on the rows already on the page: nothing goes back to the server.
     (function () {
-      var tables = document.querySelectorAll('table.sortable');
-      Array.prototype.forEach.call(tables, function (table) {
-        Array.prototype.forEach.call(table.querySelectorAll('th[data-sortable]'), function (th) {
-          th.addEventListener('click', function () {
-            var col = th.cellIndex;
-            var asc = th.getAttribute('aria-sort') !== 'ascending';
-            Array.prototype.forEach.call(table.querySelectorAll('th'), function (h) { h.removeAttribute('aria-sort'); });
-            th.setAttribute('aria-sort', asc ? 'ascending' : 'descending');
-            var body = table.tBodies[0];
-            var key = function (tr) { var td = tr.cells[col]; return td.getAttribute('data-sort') || td.textContent.trim(); };
-            var rows = Array.prototype.slice.call(body.rows);
-            rows.sort(function (a, b) { var x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * (asc ? 1 : -1); });
-            rows.forEach(function (tr) { body.appendChild(tr); });
-          });
-        });
-      });
       document.getElementById('credential-filter').addEventListener('input', function (e) {
         var text = e.target.value.trim();
         Array.prototype.forEach.call(document.querySelectorAll('table.sortable tbody tr'), function (tr) {
