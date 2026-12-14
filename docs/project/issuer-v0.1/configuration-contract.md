@@ -221,14 +221,16 @@ Certify writes its application log and Tomcat's access log to files on a volume,
 | `logging.file.name` | `/var/log/certify/certify.log` | The application log, on the volume. The console log stays on |
 | `logging.logback.rollingpolicy.max-history` | `90` | Archives older than 90 days are deleted |
 | `logging.logback.rollingpolicy.total-size-cap` | `1GB` | Archives past 1 GB in total are deleted, oldest first. The active file comes on top of it |
-| `server.tomcat.accesslog.enabled` | `true` | Tomcat's access log, in its default pattern: one line per call to Certify |
+| `logging.level.io.mosip.kernel.keymanagerservice.service.impl.KeymanagerServiceImpl` | `WARN` | At INFO the key manager logs every read of the signing key with the whole key-store row, `privateKey` included. WARN keeps its warnings and errors only |
+| `server.tomcat.accesslog.enabled` | `true` | Tomcat's access log: one line per call to Certify |
+| `server.tomcat.accesslog.pattern` | `%h %l %u %t "%r" %s %b "%{X-Forwarded-For}i"` | Tomcat's common pattern plus the `X-Forwarded-For` chain. `%h` is always certify-nginx; the chain names the caller, then Traefik |
 | `server.tomcat.accesslog.directory` | `/var/log/certify` | On the volume |
 | `server.tomcat.accesslog.max-days` | `90` | Files older than 90 days are deleted. There is no size cap |
 | `server.tomcat.accesslog.buffered` | `false` | A line is on disk when the call returns |
 | `management.endpoints.web.exposure.include` | `health` | The actuator serves only health: not `/actuator/logfile`, which would serve the log file, nor `/actuator/loggers`, which could switch the issue lines off |
 | `management.endpoint.env.show-values` | `NEVER` | The env endpoint, if ever exposed, masks every value |
 
-No `logging.level` is set, so `LedgerUtils` and `DatabaseStatusListIndexProvider` log at INFO. Their lines at issue are the log of who was issued which credential.
+Every other class logs at INFO, so `LedgerUtils` and `DatabaseStatusListIndexProvider` do. Their lines at issue are the log of who was issued which credential.
 
 In `compose.certify.yaml`:
 

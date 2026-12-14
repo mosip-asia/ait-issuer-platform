@@ -490,7 +490,7 @@ Both logs are on the volume `${COMPOSE_PROJECT_NAME}_certify-logs_${INSTALLATION
 | File | What it holds | How long it's kept |
 |---|---|---|
 | `certify.log` | The application log: the same lines as the console, in Spring Boot's text pattern. It rolls every day, and at 10 MB, into gzipped archives named `certify.log.<date>.<n>.gz` | Archives are deleted after 90 days, and when they pass 1 GB in total, oldest first. The 1 GB doesn't count the active file |
-| `access_log.<date>.log` | Tomcat's access log: one line per call to Certify (client, time, method, path, HTTP code, size), written to disk when the call returns | Files are deleted after 90 days. There is no size cap |
+| `access_log.<date>.log` | Tomcat's access log: one line per call to Certify (client, time, method, path, HTTP code, size, and the `X-Forwarded-For` chain), written to disk when the call returns | Files are deleted after 90 days. There is no size cap |
 
 Docker keeps its own copy of the console log (`docker compose logs certify`), at most 5 files of 50 MB, and drops it when the container is removed.
 
@@ -502,8 +502,10 @@ Things to know:
 - **Noise shortens the 90 days.** The status-list job logs every minute, every status-list GET logs a line, and every error logs a stack trace of about 15 KB. A burst can push the archives past 1 GB, and then the oldest are deleted before 90 days. The tables keep the record regardless. A day with 100 issues and one restart came to about 8.5 MB uncompressed on the local stack (archives are gzipped), far from the cap. The 100 issues are an assumption, not a measurement.
 - **Don't poll `/actuator/health` without a token.** Certify answers `Full authentication is required` (HTTP 200) and logs a stack trace of about 15 KB each time. One poll a second writes about 1.3 GB a day, more than the 1 GB cap, which then deletes the issue lines to make room.
 - **The actuator serves only `health`.** With a log file set, Spring Boot would also serve the file at `/actuator/logfile`, and `/actuator/loggers` could switch the issue lines off. Certify already asked for a token on its actuator, so this is defence in depth. Without a token, health answers `Full authentication is required`, not `UP`.
+- **The first column of the access log is always certify-nginx**, since every call reaches Certify through it. The last column, `X-Forwarded-For`, names who called: the caller's address, then Traefik's. A caller inside the stack that skips Traefik, such as the Portal, shows its own address alone. The caller is a server for most calls: the Wallet's Mimoto for an issue, the Verifier for a status list, the Portal for a revoke or restore. A student's own address appears only when their browser calls Certify directly. On dev, any proxy in front of Traefik adds its address to the chain.
+- **The key manager logs only warnings and errors.** At INFO it logs every read of the signing key, 6 to 8 entries an issue, each holding the whole key-store row, its `privateKey` included (the stored, encrypted form). `logging.level...KeymanagerServiceImpl=WARN` keeps those entries out of the files. None of them records an issue: the issue lines come from other classes and stay at INFO.
 - **Retention isn't checked at run time.** Logback reports nothing about its rolling policy, so the 90 days and the 1 GB rest on Spring Boot and Tomcat honouring their settings.
-- **The files hold student data**: names, programmes, registration numbers and usernames. Anyone who can run Docker on the host can read them. With real students, never print them in full, copy them off the host, or show them on screen.
+- **The files hold student data**: names, programmes, registration numbers and usernames, and callers' IP addresses in the access log. Anyone who can run Docker on the host can read them. With real students, never print them in full, copy them off the host, or show them on screen.
 
 ### B. How to read them
 
@@ -534,7 +536,7 @@ An issue writes lines like these to `certify.log` (made-up student; `<time>` is 
 A revoke or restore writes one line to `access_log.<date>.log`:
 
 ```
-<client> - - [09/Dec/2026:07:58:04 +0000] "POST /v1/certify/credentials/status HTTP/1.1" 200 424
+<certify-nginx> - - [09/Dec/2026:07:58:04 +0000] "POST /v1/certify/credentials/status HTTP/1.1" 200 424 "<Portal>"
 ```
 
 ### C. What each record can and can't say
@@ -632,10 +634,11 @@ What the logs need where Certify is deployed, and how to see each part working l
 
 - **Nothing to set.** The settings are in `deploy/base/` and the volume in `compose.certify.yaml`, both in dev's sparse checkout. The first deploy of a commit that has them creates the volume `<COMPOSE_PROJECT_NAME>_certify-logs_<INSTALLATION>`, from dev's own `.env`, and Certify starts writing to it.
 - **The console log is text now, not JSON.** Certify's jar carried kernel-keymanager's `logback.xml`, which logged JSON to the console. `certify-logback.xml` replaces it with Spring Boot's own config, so `docker compose logs certify` shows Spring Boot's text pattern. Anything on dev that parses Certify's console output must read text. Locally: `docker compose logs certify` shows text lines.
+- **The access log's caller column depends on dev's ingress.** It holds the `X-Forwarded-For` chain as Traefik and certify-nginx build it; a load balancer or gateway in front of Traefik adds its own address, and may or may not pass on the caller's. Locally: a call to `http://issuer.localhost/v1/certify/.well-known/did.json` writes a line whose last column holds two addresses: the Docker network's gateway, which is how a call from the host reaches Traefik, then Traefik's.
 - **Disk:** up to 1 GB of archives, plus the active `certify.log`, the access logs (about 110 bytes a call, 90 days), and Docker's 250 MB of console log. Locally: section B's `ls -l` shows the files and their sizes.
 - **`wipe=true` deletes the logs**, since it runs `down -v`. Copy the volume first if its contents must outlive a wipe. Locally: `scripts/deploy.sh` runs `docker compose down -v` under `--wipe`.
 - **Monitoring must not poll `/actuator/health` without a token**, or each poll writes a 15 KB stack trace and the cap deletes the oldest issue lines early. Locally: `curl -s http://issuer.localhost/v1/certify/actuator/health` answers `Full authentication is required`, and `certify.log` grows by a stack trace.
-- **Who can read the files:** anyone who can run Docker on dev's host. They hold student data for 90 days. Locally: section B's commands read them with no credential but Docker.
+- **Who can read the files:** anyone who can run Docker on dev's host. They hold student data and callers' IP addresses for 90 days. Locally: section B's commands read them with no credential but Docker.
 - **The check on dev:** run part A from dev's checkout, `./scripts/certify-logs-check.sh`, without `--issue`. It recreates Certify, so Certify is unavailable for about a minute. If dev's ingress doesn't forward `/v1/certify/actuator/`, A 4's health line fails while `logfile` and `loggers` pass; that is the ingress, not the logs.
 
 Locally: part A prints `PASS`, and `docker volume ls` lists `vc-stack_certify-logs_ait`.
