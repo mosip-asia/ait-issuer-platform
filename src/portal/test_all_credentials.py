@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from portal.ledger_test_portal import (  # noqa: E402  (sets the Portal's settings before it loads)
-    BADGE, LIST, SOMCHAI, TRANSCRIPT, FakeCertify, add_late_row, app, database_down, ids, ledger, link, many,
+    BADGE, LIST, SOMCHAI, TRANSCRIPT, FakeCertifyHandler, add_late_row, app, database_down, ids, ledger, link, many,
     registrar, values,
 )
 from portal import ledger_test_portal as kit  # noqa: E402
@@ -49,16 +49,15 @@ def test_every_credential_of_every_configuration_shows_in_one_table_newest_first
     r = registrar().get(PAGE)
     assert r.status_code == 200, r.text
     assert r.text.count("<table") == 1, r.text
-    # The columns are every indexed key the ledger holds, by name: no setting names them.
     assert _headers(r.text) == ["Configuration", "Credential ID", "Issued", "State", "fullName", "registrationNo",
                                 "tokenSub"], _headers(r.text)
     assert ids(r.text) == ["newest", "tie-high-id", "tie-low-id", "nara-old"], ids(r.text)
     assert _cells(r.text, "newest") == ["AIT Transcript", "https://ait.example/credential/newest", "2026-12-02 17:03 JST",
                                         "Active", "Nara Madeup", "st900001", "st900001"], _cells(r.text, "newest")
     assert _cells(r.text, "tie-high-id")[0] == "Example Badge"
-    assert _cells(r.text, "tie-high-id")[3:] == ["Not revocable", "", "", "st900002"]  # missing values: empty
+    assert _cells(r.text, "tie-high-id")[3:] == ["Not revocable", "", "", "st900002"]
     assert _cells(r.text, "nara-old")[3] == "Revoked"
-    assert FakeCertify.status_list_fetches == [LIST], FakeCertify.status_list_fetches  # once per page load
+    assert FakeCertifyHandler.status_list_fetches == [LIST], FakeCertifyHandler.status_list_fetches
 
 
 def _link(html: str, name: str) -> dict[str, str] | None:
@@ -103,7 +102,7 @@ def test_a_credential_issued_between_pages_is_neither_repeated_nor_skipped() -> 
     second = c.get(PAGE, params=_link(first.text, "Older"))
     assert ids(second.text) == ["n000"], ids(second.text)
     newest = c.get(PAGE, params=_link(c.get(PAGE, params=_link(second.text, "Newer")).text, "Newer"))
-    assert ids(newest.text) == ["late"], ids(newest.text)  # the new one waits on the page before the first
+    assert ids(newest.text) == ["late"], ids(newest.text)
 
 
 def test_a_broken_page_key_is_refused() -> None:
@@ -112,7 +111,7 @@ def test_a_broken_page_key_is_refused() -> None:
     r = c.get(PAGE, params={"older": "not-a-key"})
     assert r.status_code == 400 and "That page link is broken" in r.text, r.text
     assert ids(r.text) == []
-    both = c.get(PAGE, params={"older": "2026-12-01T00:00:02~3", "newer": "2026-12-01T00:00:00~1"})  # one or other
+    both = c.get(PAGE, params={"older": "2026-12-01T00:00:02~3", "newer": "2026-12-01T00:00:00~1"})
     assert both.status_code == 400 and "That page link is broken" in both.text, both.text
     assert ids(both.text) == []
 
@@ -157,7 +156,7 @@ def test_the_credential_id_search_covers_the_whole_table_in_any_case() -> None:
     r = c.get(PAGE, params={"field": "credential_id", "value": " N000 "})
     assert r.status_code == 200, r.text
     assert ids(r.text) == ["n000"], ids(r.text)
-    assert 'name="value" value="N000"' in r.text, r.text  # the box keeps what was searched
+    assert 'name="value" value="N000"' in r.text, r.text
     nothing = c.get(PAGE, params={"field": "credential_id", "value": "n_00"})  # _ is literal, not any one character
     assert ids(nothing.text) == [], ids(nothing.text)
     assert 'Found nothing: no credential has credential_id containing "n_00".' in nothing.text, nothing.text
@@ -172,7 +171,7 @@ def test_the_credential_id_search_pages_by_key_and_keeps_the_search() -> None:
     older = _link(first.text, "Older")
     assert older is not None and (older["field"], older["value"]) == ("credential_id", "CREDENTIAL/N"), older
     second = c.get(PAGE, params=older)
-    assert ids(second.text) == ["n000"], ids(second.text)  # "other" doesn't match
+    assert ids(second.text) == ["n000"], ids(second.text)
     assert _link(second.text, "Older") is None
 
 
@@ -203,11 +202,11 @@ def test_an_unreadable_database_shows_only_the_fixed_message_and_not_that_nothin
 def test_certify_down_says_so_and_not_that_nothing_was_issued() -> None:
     ledger(values("nara-1", TRANSCRIPT, "2026-12-02 00:00:00", NARA, 7))
     c = registrar()
-    FakeCertify.metadata_down = True
+    FakeCertifyHandler.metadata_down = True
     try:
         r = c.get(PAGE)
     finally:
-        FakeCertify.metadata_down = False
+        FakeCertifyHandler.metadata_down = False
     assert r.status_code == 200
     assert r.text.count("Couldn't reach Certify") == 1, r.text
     assert "No credential has been issued" not in r.text and "can't be read" not in r.text and ids(r.text) == []
@@ -219,7 +218,7 @@ def test_the_page_needs_the_registrar_sign_in_and_the_staff_navigation_links_it(
     assert r.status_code == 303 and r.headers["location"] == "/registrar/login", r.headers
     student = TestClient(app)
     student.post("/student/login", data={"persona_id": fixtures.list_students()[0]["id"]})
-    assert student.get("/student", follow_redirects=False).status_code == 200  # signed in, as a student
+    assert student.get("/student", follow_redirects=False).status_code == 200
     assert student.get(PAGE, follow_redirects=False).headers["location"] == "/registrar/login"
     c = registrar()
     assert '<a href="/registrar/credentials">All credentials</a>' in c.get("/registrar").text

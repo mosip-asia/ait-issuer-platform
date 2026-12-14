@@ -11,15 +11,22 @@ STATUS_PENDING = "pending"
 STATUS_APPROVED = "approved"
 STATUS_REJECTED = "rejected"
 
-# Same vars as compose.mock.yaml's demo-app service — localhost
-# defaults for local dev, set in .env for a public deployment.
-INJI_WEB_URL = os.environ.get("INJI_WEB_URL", "http://wallet.localhost")
-INJI_VERIFY_URL = os.environ.get("INJI_VERIFY_URL", "http://verifier.localhost")
-# The installation's Authorization Server, from its authorization-server.env (Compose's env_file); no host default.
-AUTH_SERVER_PUBLIC_URL = os.environ.get("AUTH_SERVER_PUBLIC_URL", "")
-AUTH_SERVER_WALLET_CLIENT_ID = os.environ.get("AUTH_SERVER_WALLET_CLIENT_ID", "")
+
+def _setting(name: str) -> str:
+    """A setting compose.mock.yaml passes to demo-app. Raises naming it when it is not set."""
+    value = os.environ.get(name)
+    if not value:
+        raise RuntimeError(f"{name} is not set: compose.mock.yaml passes it to demo-app, from .env or the "
+                           "installation's authorization-server.env")
+    return value
+
+
+INJI_WEB_URL = _setting("INJI_WEB_URL")
+INJI_VERIFY_URL = _setting("INJI_VERIFY_URL")
+AUTH_SERVER_PUBLIC_URL = _setting("AUTH_SERVER_PUBLIC_URL")
+AUTH_SERVER_WALLET_CLIENT_ID = _setting("AUTH_SERVER_WALLET_CLIENT_ID")
 KEYCLOAK_DEMO_PASSWORD = "password1234"
-# Keycloak's browser flow has the Cookie/SSO step disabled (see deploy/ait/
+# Keycloak's browser flow has the Cookie/SSO step disabled (see deploy/ait/mock/
 # keycloak-realm.json's "browser-no-sso" flow), so switching to a *different* degree's
 # identity in the same tab needs an explicit sign-out first — otherwise Keycloak refuses
 # with "already authenticated as different user" rather than silently mismatching.
@@ -31,7 +38,7 @@ KEYCLOAK_LOGOUT_URL = (
 
 # The student side still finds a degree's transcripts by these two, until issuer-v0.1 ticket 17 replaces the request
 # queue. Nothing else in the Portal names a credential type or an Installation's field.
-TRANSCRIPT_TYPE = "AitTranscriptCredential,VerifiableCredential"
+TRANSCRIPT_TYPES = "AitTranscriptCredential,VerifiableCredential"
 TRANSCRIPT_FIELD = "registrationNo"
 
 
@@ -41,11 +48,11 @@ class RequestWorkflowError(Exception):
 
 def list_transcripts(registration_no: str) -> list[dict[str, Any]]:
     """Every transcript Certify issued for this registration number, newest first, each marked revoked or not."""
-    rows = certify_client.search(TRANSCRIPT_TYPE, TRANSCRIPT_FIELD, registration_no)
+    rows = certify_client.search(TRANSCRIPT_TYPES, TRANSCRIPT_FIELD, registration_no)
     credentials.fill_row_states(rows)
     for row in rows:
         row["revoked"] = row["state"] == certify_client.REVOKED
-    rows.sort(key=lambda r: r.get("issueDate", ""), reverse=True)
+    rows.sort(key=lambda r: r["issueDate"], reverse=True)
     return rows
 
 
@@ -55,8 +62,7 @@ def is_awaiting_claim(req: dict[str, Any] | None, transcripts: list[dict[str, An
     if not req or req["status"] != STATUS_APPROVED:
         return False
     decided = times.parse(req["decided_at"])
-    # ponytail: a VC with no issueDate counts as issued (old any-VC behaviour)
-    return not any(not t.get("issueDate") or times.ledger_issue_date(t["issueDate"]) >= decided for t in transcripts)
+    return not any(times.ledger_issue_date(t["issueDate"]) >= decided for t in transcripts)
 
 
 def list_request_history(student_id: str, degree_id: str) -> list[dict[str, Any]]:
@@ -105,17 +111,19 @@ def create_request(student_id: str, degree_id: str) -> dict[str, Any]:
         if is_awaiting_claim(existing, transcripts):
             raise RequestWorkflowError("an earlier approval is still awaiting the student's claim")
 
-    created_at = times.now_iso()
+    row = {"student_id": student_id, "degree_id": degree_id, "status": STATUS_PENDING,
+           "created_at": times.now_iso(), "decided_at": None}
     conn = db.connect()
     try:
         conn.execute(
-            "INSERT INTO requests (student_id, degree_id, status, created_at, decided_at) VALUES (?, ?, ?, ?, NULL)",
-            (student_id, degree_id, STATUS_PENDING, created_at),
+            "INSERT INTO requests (student_id, degree_id, status, created_at, decided_at)"
+            " VALUES (:student_id, :degree_id, :status, :created_at, :decided_at)",
+            row,
         )
         conn.commit()
     finally:
         conn.close()
-    return get_request(student_id, degree_id)  # type: ignore[return-value]
+    return row
 
 
 def _decide(student_id: str, degree_id: str, new_status: str) -> dict[str, Any]:

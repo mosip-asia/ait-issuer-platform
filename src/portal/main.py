@@ -16,15 +16,14 @@ from fastapi.templating import Jinja2Templates
 
 from portal import auth, certify_client, credentials, db, fixtures, ledger, requests as req_workflow, times
 
-# Read once, when the Portal starts: a missing or invalid zone stops it here, naming the setting.
 ZONE = times.installation_zone(os.environ.get(times.ZONE_SETTING))
 for _setting in certify_client.URL_SETTINGS:
     certify_client.required_url(_setting, os.environ.get(_setting))
 LEDGER_DATABASE = ledger.connection_settings(os.environ)
+REQUEST_DATABASE = db.db_path()
 
 LOG = logging.getLogger(__name__)
 
-# The All page's search field for the credential ID, beside the indexed keys.
 CREDENTIAL_ID = "credential_id"
 
 STATUS_NOTICE = "The change reaches Verifiers at the next minute mark, 0 to 60 seconds from now."
@@ -119,8 +118,6 @@ def student_home(request: Request):
             certify_refused = str(exc)
         transcript_request = req_workflow.get_request(student_id, degree_id)
         has_active_vc = any(not t["revoked"] for t in transcripts)
-        # Approved and not yet claimed: the one state where there's something left
-        # to claim. A VC issued before the approval (since revoked) doesn't count.
         needs_claim = req_workflow.is_awaiting_claim(transcript_request, transcripts) and not has_active_vc
         degree_views.append(
             {
@@ -131,11 +128,7 @@ def student_home(request: Request):
                 "transcripts": transcripts,
                 "has_active_vc": has_active_vc,
                 "needs_claim": needs_claim,
-                # Whether Inji Web login details are shown at all for this degree —
-                # to claim for the first time, or to re-access an already-claimed one
-                # (new device, cleared browser data, etc.). Excludes the revoked-and-
-                # unclaimed state, which needs a fresh approval first, not wallet access.
-                "has_wallet_access": needs_claim or has_active_vc,
+                "shows_wallet_login": needs_claim or has_active_vc,
             }
         )
 
@@ -229,7 +222,7 @@ def _ledger_search(configuration: str, field: str, value: str, cursor: ledger.Cu
         return {**found, "search_error": f"{configuration!r} isn't a configuration Certify publishes. Choose one from "
                                          "the list."}
     fields = ledger.indexed_keys(LEDGER_DATABASE, chosen["type"])
-    found.update(configuration=chosen, fields=fields, field=field or (fields[0] if fields else ""))
+    found.update(chosen_configuration=chosen, fields=fields, field=field or (fields[0] if fields else ""))
     if field and field not in fields:
         return {**found, "search_error": f"{field!r} isn't a field {chosen['name']} credentials carry. Choose one "
                                          "from the list."}
@@ -311,7 +304,7 @@ def _registrar_page(request: Request, page: SearchPage, field: str, value: str, 
         return signed_out
     students = fixtures.list_students()
     value = value.strip()
-    api_source = page is SearchPage.API  # the revert to Certify's API sets it on both pages
+    api_source = page is SearchPage.API
     try:
         cursor, search_error = _cursor(older, newer), None
     except ValueError:
@@ -330,18 +323,18 @@ def _registrar_page(request: Request, page: SearchPage, field: str, value: str, 
         "pending": req_workflow.list_pending(),
         "decided": req_workflow.list_decided(),
         "configurations": None,
-        "configuration": None,
+        "chosen_configuration": None,
         "fields": [],
         "field": field,
         "value": value,
         "results": None,
-        "cursor": cursor,  # the page the registrar is on, which revoke and restore return to
+        "current_cursor": cursor,
         "action_error": request.query_params.get("action_error"),
         "notice": request.query_params.get("notice"),
         **_credentials(read),
     }
     context.setdefault("search_error", search_error)
-    chosen = context["configuration"]
+    chosen = context["chosen_configuration"]
     context["search_query"] = {**({"configuration": chosen["type"]} if chosen else {}), "field": context["field"],
                                "value": value}
     return TEMPLATES.TemplateResponse(request, "registrar_home.html", context,
@@ -384,8 +377,9 @@ def registrar_credentials(request: Request, field: str = "", value: str = "", ol
     context["searched"] = bool(field and value)
     return TEMPLATES.TemplateResponse(request, "registrar_credentials.html", context,
                                       status_code=400 if context["page_error"] else 200)
-# page searches through _api_search too; docs/project/issuer-v0.1/configuration-contract.md, "Reverting to Certify's
-# API", lists every step.
+
+
+# Dormant, kept for the revert to Certify's API: configuration-contract.md, "Reverting to Certify's API", lists the steps.
 @app.get("/registrar/api-search", response_model=None)
 def registrar_api_search(request: Request, field: str = "", value: str = ""):
     return _registrar_page(request, SearchPage.API, field, value)

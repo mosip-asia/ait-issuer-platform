@@ -7,10 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-_PRIMARY_FIXTURE = REPO_ROOT / "tests" / "fixtures" / "students.json"
-_CONTAINER_FIXTURE = Path("/demo/tests/fixtures/students.json")
-STUDENTS_JSON = _PRIMARY_FIXTURE if _PRIMARY_FIXTURE.exists() else _CONTAINER_FIXTURE
+STUDENTS_JSON = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "students.json"
 
 
 @lru_cache
@@ -21,6 +18,10 @@ def load_fixture() -> dict[str, Any]:
 
 def list_students() -> list[dict[str, Any]]:
     return list(load_fixture()["students"])
+
+
+def single_degree_student() -> dict[str, Any]:
+    return next(s for s in list_students() if len(s["degrees"]) == 1)
 
 
 def list_registrars() -> list[dict[str, Any]]:

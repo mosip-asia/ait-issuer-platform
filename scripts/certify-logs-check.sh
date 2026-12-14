@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# ==============================================================================
 # Certify's logs on their volume: PASS or FAIL per check, on a running stack. Run from the repository root.
-# ==============================================================================
 # Part A, any stack (dev included); it issues nothing:
 #   1. fetches one status list through Certify; a new application-log line and a new access-log line for it land in
 #      the files on the certify-logs volume;
@@ -23,7 +21,6 @@
 # Usage:
 #   ./scripts/certify-logs-check.sh            part A
 #   ./scripts/certify-logs-check.sh --issue    parts A and B
-# ==============================================================================
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -38,7 +35,7 @@ INSTALLATION=$(env_value INSTALLATION)
 CERTIFY=$(env_value CERTIFY_PUBLIC_BASE_URL); CERTIFY=${CERTIFY%/}
 API=$CERTIFY/v1/certify
 VOLUME=$(env_value COMPOSE_PROJECT_NAME)_certify-logs_$INSTALLATION
-LOG_DIR=/var/log/certify  # certify-default.properties and compose.certify.yaml
+LOG_DIR=/var/log/certify
 compose() { COMPOSE_PATH_SEPARATOR=: COMPOSE_FILE="$(env_value COMPOSE_FILE)" docker compose "$@"; }
 
 FAILED=0
@@ -96,7 +93,6 @@ wait_certify() {  # Certify answers its issuer metadata: it is up. Health can't 
   return 1
 }
 
-# --- Setup: Certify is up and its log folder is the named volume ---------------------------------------------------
 wait_certify || { echo "FAIL setup: Certify doesn't answer $CERTIFY/.well-known/openid-credential-issuer" >&2; exit 1; }
 MOUNT=$(docker inspect -f "{{range .Mounts}}{{if eq .Destination \"$LOG_DIR\"}}{{.Type}} {{.Name}}{{end}}{{end}}" "$(certify_container)")
 if [[ $MOUNT == "volume $VOLUME" ]]; then
@@ -110,7 +106,6 @@ MARK=$(docker exec "$(certify_container)" date -u +%s)
 sleep 1.1
 echo "start marker: $(date -u -d "@$MARK" +%Y-%m-%dT%H:%M:%SZ) (Certify's clock); only lines stamped after it count"
 
-# --- Part A -------------------------------------------------------------------------------------------------------
 # A status list by an ID made for this run. Certify holds no such list, and a fresh stack holds none at all until the
 # first issue, but every status-list GET writes the same INFO line and access line, and this ID makes them this run's.
 # Certify answers 200 with an error body for a list it doesn't hold.
@@ -151,7 +146,6 @@ take 2
 [[ -s $WORK/access1 && $(files_of "$WORK/access2") == "$(files_of "$WORK/access1")" ]] \
   && pass "A 3: the access log is still $(files_of "$WORK/access2")" \
   || fail "A 3: the access log's new lines were in '$(files_of "$WORK/access1")', now in '$(files_of "$WORK/access2")'"
-# Every line of the first snapshot is still in the second, in the same file: the recreate kept the files.
 if python3 - "$WORK/app1" "$WORK/app2" "$WORK/access1" "$WORK/access2" <<'PY'
 import sys
 a1, a2, c1, c2 = (open(p, encoding="utf-8").read().splitlines() for p in sys.argv[1:])
@@ -170,13 +164,10 @@ else
   fail "A 4: /actuator/health answered ${health##* }"
 fi
 
-# --- Part B -------------------------------------------------------------------------------------------------------
 if [[ $ISSUE == 1 ]]; then
   IMAGE_TAG=$(env_value IMAGE_TAG)
   [ -n "$IMAGE_TAG" ] || { echo "FAIL setup: IMAGE_TAG is not set in .env" >&2; exit 1; }
   INST=deploy/$INSTALLATION
-  # In the ait-vc image, with this checkout's print check and Portal client: one issue through Mimoto as the print
-  # check signs in and downloads, then the Portal's revoke and restore calls.
   # It prints one JSON line: the student and the new ledger row's status-list entry; any failure exits it non-zero.
   docker run --rm -i --user "$(id -u):$(id -g)" \
     --add-host auth.localhost:host-gateway --add-host issuer.localhost:host-gateway \
@@ -195,7 +186,7 @@ from portal import certify_client
 
 ctx = pc.context(Path("/installation"), None)
 types = [c["type"] for c in certify_client.credential_configurations()]
-def students_rows():  # the student's ledger rows of every configuration, found as the Portal's staff search finds them
+def students_rows():
     return [r for t in types for r in certify_client.search(t, "tokenSub", ctx["student"])]
 before = {r["credentialId"] for r in students_rows()}
 try:
@@ -208,7 +199,7 @@ new = [r for r in students_rows() if r["credentialId"] not in before]
 if len(new) != 1:
     sys.exit(f"expected one new ledger row, found {len(new)}")
 row = new[0]
-for revoked in (True, False):  # the Portal's revoke, then its restore; each raises on an HTTP error
+for revoked in (True, False):
     certify_client.set_status(row["credentialId"], row["statusListCredentialUrl"], row["statusListIndex"],
                               row["statusPurpose"], revoked)
 # Certify answers 200 to most failed calls too, so this says only that both calls were answered without an HTTP error.

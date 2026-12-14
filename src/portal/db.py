@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import os
 import sqlite3
-from pathlib import Path
 
-_DEFAULT_DB = Path(__file__).resolve().parents[2] / "demo_requests.db"
+PATH_SETTING = "PORTAL_DB"
 
 
 def db_path() -> str:
-    return os.environ.get("AIT_DEMO_DB", str(_DEFAULT_DB))
+    """The request database's file. Raises naming the setting when it is not set."""
+    path = os.environ.get(PATH_SETTING)
+    if not path:
+        raise RuntimeError(f"{PATH_SETTING} is not set: set it to a file on the portal-db volume (compose.mock.yaml)")
+    return path
 
 
 def connect() -> sqlite3.Connection:
@@ -39,8 +42,6 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_requests_student_degree ON requests (student_id, degree_id)"
     )
-    # Revocations no longer wait in the Portal: Certify's status call does them. Drop the old queue's table.
-    conn.execute("DROP TABLE IF EXISTS pending_revocations")
     conn.commit()
     if own:
         conn.close()

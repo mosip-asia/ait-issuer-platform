@@ -32,8 +32,12 @@ def _free_port() -> int:
 PORT = _free_port()
 _db_file = tempfile.NamedTemporaryFile(delete=False, suffix=".db")
 _db_file.close()
-os.environ["AIT_DEMO_DB"] = _db_file.name
+os.environ["PORTAL_DB"] = _db_file.name
 os.environ["PORTAL_TIME_ZONE"] = "Asia/Tokyo"
+os.environ["INJI_WEB_URL"] = "http://wallet.localhost"
+os.environ["INJI_VERIFY_URL"] = "http://verifier.localhost"
+os.environ["AUTH_SERVER_PUBLIC_URL"] = "http://auth.localhost/realms/ait"
+os.environ["AUTH_SERVER_WALLET_CLIENT_ID"] = "wallet-demo"
 os.environ["CERTIFY_BASE_URL"] = f"http://127.0.0.1:{PORT}/v1/certify"
 os.environ["CERTIFY_DID_URL"] = f"http://127.0.0.1:{PORT}/.well-known/did.json"
 os.environ["NO_PROXY"] = "127.0.0.1"
@@ -78,7 +82,7 @@ def _encoded_list(revoked: set[int], size_bytes: int = 2048) -> str:
     return "u" + base64.urlsafe_b64encode(gzip.compress(bytes(bits))).decode().rstrip("=")
 
 
-class FakeCertify(BaseHTTPRequestHandler):
+class FakeCertifyHandler(BaseHTTPRequestHandler):
     status_list_fetches: list[str] = []
     status_calls: list[dict] = []
     metadata_down = False
@@ -98,24 +102,24 @@ class FakeCertify(BaseHTTPRequestHandler):
         if self.path == "/.well-known/did.json":  # the student side's API search
             return self._send(200, {"verificationMethod": [{"publicKeyMultibase": "z6MkfakeIssuerKey"}]})
         if self.path == "/v1/certify/.well-known/openid-credential-issuer":
-            return self._send(503) if FakeCertify.metadata_down else self._send(200, METADATA)
+            return self._send(503) if FakeCertifyHandler.metadata_down else self._send(200, METADATA)
         prefix = "/v1/certify/credentials/status-list/"
         if self.path.startswith(prefix) and self.path[len(prefix):] == LIST:
-            FakeCertify.status_list_fetches.append(LIST)
+            FakeCertifyHandler.status_list_fetches.append(LIST)
             return self._send(200, {"credentialSubject": {"encodedList": _encoded_list(REVOKED_INDEXES)}})
         self._send(404)
 
     def do_POST(self) -> None:  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path == "/v1/certify/credentials/status":
-            FakeCertify.status_calls.append(body)
+            FakeCertifyHandler.status_calls.append(body)
             return self._send(200, {"credentialId": body["credentialId"]})
         if self.path == "/v1/certify/ledger-search":  # the student side still asks the API: it finds nothing here
             return self._send(204)
         self._send(404)
 
 
-SERVER = ThreadingHTTPServer(("127.0.0.1", PORT), FakeCertify)
+SERVER = ThreadingHTTPServer(("127.0.0.1", PORT), FakeCertifyHandler)
 threading.Thread(target=SERVER.serve_forever, daemon=True).start()
 pg.load()
 
@@ -161,8 +165,8 @@ def add_late_row(attrs: dict) -> None:
 def registrar() -> TestClient:
     """A client signed in as a registrar, with a fresh request queue and the fake Certify's calls forgotten."""
     db.reset_db()
-    FakeCertify.status_list_fetches.clear()
-    FakeCertify.status_calls.clear()
+    FakeCertifyHandler.status_list_fetches.clear()
+    FakeCertifyHandler.status_calls.clear()
     c = TestClient(app)
     c.post("/registrar/login", data={"persona_id": "registrar-001"})
     return c

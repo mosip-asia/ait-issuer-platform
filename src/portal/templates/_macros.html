@@ -59,8 +59,7 @@
   table.sortable th[aria-sort="descending"]::after { content: " \25BC"; }
 </style>
 <script>
-  // Sorting works on the rows already on the page: nothing goes back to the server. A cell's data-sort, when it has
-  // one, sorts in place of its text.
+  // A cell's data-sort, when it has one, sorts in place of its text.
   (function () {
     Array.prototype.forEach.call(document.querySelectorAll('table.sortable'), function (table) {
       Array.prototype.forEach.call(table.querySelectorAll('th[data-sortable]'), function (th) {

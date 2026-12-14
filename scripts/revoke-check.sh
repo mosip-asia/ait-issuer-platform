@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# ==============================================================================
 # Search, revoke and restore a transcript's hard copy through the Admin Portal, and check what the Verifier reports.
 # Local only; made-up students only.
-# ==============================================================================
 # Run from the repository root after scripts/mimoto-up.sh, with the Portal up:
 #   docker compose --profile portal-gateway up -d demo-app
 # It runs src/tools/revoke_check.py in the ait-vc image, which reaches Keycloak, Certify, the mock Adapter, Mimoto, the
@@ -17,7 +15,6 @@
 #
 # Usage:
 #   ./scripts/revoke-check.sh [student]     a made-up student of the stand-in realm; default: smoke.json's eligible
-# ==============================================================================
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 

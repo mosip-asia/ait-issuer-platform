@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from portal.ledger_test_portal import (  # noqa: E402  (sets the Portal's settings before it loads)
-    BADGE, LIST, NARA, SOMCHAI, TRANSCRIPT, FakeCertify, add_late_row, app, database_down, ids, ledger, link, many,
+    BADGE, LIST, NARA, SOMCHAI, TRANSCRIPT, FakeCertifyHandler, add_late_row, app, database_down, ids, ledger, link, many,
     registrar, values,
 )
 from fastapi.testclient import TestClient  # noqa: E402
@@ -42,7 +42,7 @@ def test_part_of_a_value_in_any_case_finds_only_the_rows_that_contain_it() -> No
     c = registrar()
     r = _search(c, "T900001")
     assert r.status_code == 200, r.text
-    assert ids(r.text) == ["nara-1"], ids(r.text)  # the chosen configuration's rows only
+    assert ids(r.text) == ["nara-1"], ids(r.text)
     assert ids(_search(c, "T900001", configuration=BADGE).text) == ["nara-2"]
     r = _search(c, "T90000", field="registrationNo")
     assert sorted(ids(r.text)) == ["nara-1", "somchai-1"], ids(r.text)
@@ -81,13 +81,13 @@ def test_the_configurations_are_certifys_and_each_offers_the_fields_its_credenti
         values("b1", BADGE, "2026-12-03 00:00:00", {"tokenSub": "st900001", "level": 3}, None),
     )
     c = registrar()
-    first = c.get("/registrar")  # no configuration chosen: the first Certify publishes
+    first = c.get("/registrar")
     assert first.status_code == 200, first.text
     assert _options(first.text, "configuration") == [TRANSCRIPT, BADGE], _options(first.text, "configuration")
     assert _options(first.text, "field") == ["fullName", "registrationNo", "tokenSub"], _options(first.text, "field")
     badge = c.get("/registrar", params={"configuration": BADGE})
     assert _options(badge.text, "field") == ["level", "tokenSub"], _options(badge.text, "field")
-    assert ids(first.text) == [] and ids(badge.text) == []  # choosing isn't searching
+    assert ids(first.text) == [] and ids(badge.text) == []
 
 
 def test_a_configuration_with_no_credentials_has_no_field_to_search() -> None:
@@ -119,7 +119,7 @@ def test_rows_are_newest_first_grouped_per_configuration_with_their_states() -> 
     assert ids(tables["AIT Transcript"]) == ["newest", "tie-high-id", "tie-low-id", "old"]
     assert _state(r.text, "old") == "Revoked"
     assert _state(r.text, "newest") == "Active"
-    assert FakeCertify.status_list_fetches == [LIST], FakeCertify.status_list_fetches  # once per page load
+    assert FakeCertifyHandler.status_list_fetches == [LIST], FakeCertifyHandler.status_list_fetches
     badge = _search(c, "st900001", configuration=BADGE)
     assert list(_tables(badge.text)) == ["Example Badge"] and ids(badge.text) == ["badge"]
     assert _state(badge.text, "badge") == "Not revocable"
@@ -221,7 +221,7 @@ def test_another_configurations_rows_are_neither_shown_nor_paged() -> None:
     c = registrar()
     first = _search(c, "st900001")
     assert list(_tables(first.text)) == ["AIT Transcript"] and len(ids(first.text)) == 100
-    assert _link(first.text, "Older") is None  # the badges don't make a second page
+    assert _link(first.text, "Older") is None
     badges = _search(c, "st900001", configuration=BADGE)
     assert ids(badges.text) == ["b002", "b001", "b000"], ids(badges.text)
 
@@ -305,17 +305,17 @@ def test_revoke_and_restore_from_a_search_row_send_the_ledgers_status_entry_and_
     page = c.get("/registrar", params=_link(_search(c, "st900001").text, "Older"))  # page 2: n000
     first = c.get("/registrar", params=_link(page.text, "Newer"))
     for cid, action, status in (("n050", "revoke", True), ("n007", "restore", False)):
-        FakeCertify.status_calls.clear()
+        FakeCertifyHandler.status_calls.clear()
         r = c.post("/registrar/credentials/status", data=_action_form(first.text, cid, action), follow_redirects=False)
         assert r.status_code == 303
-        [call] = FakeCertify.status_calls
+        [call] = FakeCertifyHandler.status_calls
         assert call["credentialId"] == f"https://ait.example/credential/{cid}" and call["status"] is status, call
         entry = call["credentialStatus"]
         assert entry["statusListIndex"] == int(cid[1:]) and entry["statusPurpose"] == "revocation", entry
         assert entry["statusListCredential"].endswith(f"/credentials/status-list/{LIST}"), entry
         back = c.get(r.headers["location"])
         assert "0 to 60 seconds from now" in back.text, back.text
-        assert ids(back.text) == ids(first.text)  # the same search, on the same page
+        assert ids(back.text) == ids(first.text)
 
 
 def main() -> None:

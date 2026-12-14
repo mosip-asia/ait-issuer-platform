@@ -6,8 +6,6 @@
 #                                       CERTIFY_DB_PASSWORD Compose gave it from .env
 #   scripts/reader-role-check.sh psql   with a psql on PATH; libpq's PGHOST and PGPORT pick the server, and the password
 #                                       is CERTIFY_DB_PASSWORD from the environment (CI)
-#
-# deploy/base/certify_reader.sql creates the role; scripts/deploy.sh runs it on every deploy.
 set -uo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"

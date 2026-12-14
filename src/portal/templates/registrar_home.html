@@ -79,15 +79,15 @@
     <label>Configuration
       <select name="configuration" onchange="this.form.submit()">
         {% for c in configurations or [] %}
-        <option value="{{ c.type }}"{% if configuration and c.type == configuration.type %} selected{% endif %}>{{ c.name }}</option>
+        <option value="{{ c.type }}"{% if chosen_configuration and c.type == chosen_configuration.type %} selected{% endif %}>{{ c.name }}</option>
         {% endfor %}
       </select>
     </label>
     <noscript><button type="submit" class="btn btn-small">Choose</button></noscript>
   </form>
-  {% if configuration and fields %}
+  {% if chosen_configuration and fields %}
   <form method="get" action="/registrar" class="search">
-    <input type="hidden" name="configuration" value="{{ configuration.type }}">
+    <input type="hidden" name="configuration" value="{{ chosen_configuration.type }}">
     <label>Search by
       <select name="field">
         {% for f in fields %}
@@ -98,17 +98,16 @@
     <input type="text" name="value" value="{{ value }}" required>
     <button type="submit" class="btn btn-small">Search</button>
   </form>
-  {% elif configuration %}
-  <p class="subtitle">No {{ configuration.name }} has been issued yet, so there is no field to search.</p>
+  {% elif chosen_configuration %}
+  <p class="subtitle">No {{ chosen_configuration.name }} has been issued yet, so there is no field to search.</p>
   {% endif %}
   {% endif %}
-  {# What differs between the sources, said once: the ledger table, or Certify's API on the dormant page. #}
   {% if api_source %}
   {% set rule, matching = "The search matches the exact value: no partial or case-insensitive matches.", "equal to" %}
   {% set no_tables %}<p class="error">Certify publishes no ldp_vc credential configuration, so there is nothing to search.</p>{% endset %}
   {% else %}
   {% set rule, matching = "The search finds the value anywhere in the field, in any case.", "containing" %}
-  {% set no_tables %}<p class="subtitle">Found nothing: no {{ configuration.name }} has {{ field }} containing "{{ value }}".</p>{% endset %}
+  {% set no_tables %}<p class="subtitle">Found nothing: no {{ chosen_configuration.name }} has {{ field }} containing "{{ value }}".</p>{% endset %}
   {% endif %}
   {% if not api_source and configurations == [] and not (certify_error or certify_refused or ledger_error) %}
   <p class="error">Certify publishes no ldp_vc credential configuration, so there is nothing to search.</p>
@@ -158,11 +157,11 @@
             <input type="hidden" name="status_list" value="{{ vc.status.list_id }}">
             <input type="hidden" name="status_index" value="{{ vc.status.index }}">
             <input type="hidden" name="status_purpose" value="{{ vc.status.purpose }}">
-            <input type="hidden" name="configuration" value="{{ configuration.type if configuration else '' }}">
+            <input type="hidden" name="configuration" value="{{ chosen_configuration.type if chosen_configuration else '' }}">
             <input type="hidden" name="field" value="{{ field }}">
             <input type="hidden" name="value" value="{{ value }}">
             <input type="hidden" name="return_to" value="{{ search_page }}">
-            {% for name, key in ({}|with_cursor(cursor)).items() %}
+            {% for name, key in ({}|with_cursor(current_cursor)).items() %}
             <input type="hidden" name="{{ name }}" value="{{ key }}">
             {% endfor %}
             <button type="submit" name="action" value="{{ 'revoke' if revoking else 'restore' }}" class="btn btn-small{% if revoking %} btn-danger{% endif %}">{{ 'Revoke' if revoking else 'Restore' }}</button>
@@ -180,7 +179,6 @@
   {{ pager(search_page, search_query, older, newer) }}
   {{ sortable_tables() }}
   <script>
-    // Filtering works on the rows already on the page: nothing goes back to the server.
     (function () {
       document.getElementById('credential-filter').addEventListener('input', function (e) {
         var text = e.target.value.trim();

@@ -113,7 +113,7 @@ The Portal reaches Certify on Certify's internal network in two ways. Through Ce
 - **The network:** it joins Certify's network, which `compose.certify.yaml` names `${COMPOSE_PROJECT_NAME}-certify-net` and where Certify's nginx is `certify-nginx` and its database is `database` (item 4).
 - **The Certify URLs:** `CERTIFY_BASE_URL`, `http://certify-nginx/v1/certify`, and `CERTIFY_DID_URL`, `http://certify-nginx/.well-known/did.json`, where it reads the issuer's `did:key`. Both are in `deploy/<installation>/portal.env`, so dev gets them with its checkout; change them there only where Certify's nginx has another name or path. Neither has a default: the Portal refuses to start without one, naming it.
 - **Its env files:** `deploy/<installation>/authorization-server.env` and `deploy/<installation>/portal.env` (this item, 2, 3 and 4), both in dev's checkout.
-- **Nothing it keeps lasts:** the request database is a file inside the container (`AIT_DEMO_DB` not set), lost when the container is recreated.
+- **Its request database lasts:** it is on the named volume `${COMPOSE_PROJECT_NAME}_portal-db_${INSTALLATION}` (`PORTAL_DB=/var/lib/portal/requests.db`), so a redeploy keeps pending requests and approvals. Keep that volume when copying the service; only a wipe should delete it.
 - **Who can reach it:** anyone who reaches the Portal can revoke any issued credential. Its staff page is behind a persona sign-in with no password until the real sign-in comes (issuer-v0.1 ticket 17), and Certify's revoke route has no auth of its own. Keep the Portal off any public address on dev.
 
 Locally: section 2's `docker inspect` names `vc-stack-certify-net`, and the check's `PASS revoke` and `PASS restore` lines are the Portal's status calls through `certify-nginx`.

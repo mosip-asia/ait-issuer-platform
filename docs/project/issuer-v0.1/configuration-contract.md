@@ -1,203 +1,252 @@
 # Issuer platform v0.1 — configuration contract to infra
 
-Status: draft of 2026-10-21, regrouped by deployment 2026-10-30, for the handover due 2026-11-20. Terms follow [`CONTEXT.md`](../../../CONTEXT.md). This is the deployment configuration of [`contracts.md`](contracts.md) section 6. It describes both installations; their values are the directories [`deploy/ait/`](../../../deploy/ait/README.md) and [`deploy/hackathon/`](../../../deploy/hackathon/README.md), and everything else it names lives in `vc-stack/`. Any later change to this page or to either directory goes to the infra team before it is applied.
+Status: draft of 2026-10-21, regrouped by deployment 2026-10-30, for the handover due 2026-11-20. Terms follow [`CONTEXT.md`](../../../CONTEXT.md). This is the deployment configuration of [`contracts.md`](contracts.md) section 6. It describes both installations; their values are the directories [`deploy/ait/`](../../../deploy/ait/README.md) and [`deploy/hackathon/`](../../../deploy/hackathon/README.md), and everything else it names is in the root Compose files, `deploy/base/`, `scripts/` and `.env.example`. Any later change to this page or to either directory goes to the infra team before it is applied.
 
-Not yet handed to the infra team (record the date here when it happens, YYYY-MM-DD), with both `installations/<name>/` directories.
+Not yet handed to the infra team (record the date here when it happens, YYYY-MM-DD), with both `deploy/<name>/` directories.
 
-The `Deploy` workflow (`.github/workflows/deploy.yml`) ships the demo to the team's own GCE VM with `run-demo.sh`; it is not the infra deployment and this page does not describe it.
+The `Deployment` workflow (`.github/workflows/cd.yml`) runs `scripts/deploy.sh` on an environment's host ([Servers](#servers)). This page describes the Compose files that script runs.
 
-How to read it: `vc-stack/` has one folder per deployment, each with its own `compose.yaml`, and `vc-stack/compose.yaml` includes all five. A deployment's section says which folder to deploy, what it needs from the other deployments, the Compose variables it reads, its services (images, environment, mounted files, host ports), and the fixtures a deployment replaces. Sections after the five are about all of them: the installations' values, the URLs credentials carry, the ingress allowlist and the start order.
+How to read it: the deployments are defined by the root Compose files. `compose.yaml` includes `compose.database.yaml`, `compose.certify.yaml`, `compose.verify.yaml`, `compose.web-wallet.yaml`, `compose.trust.yaml` and `compose.traefik.yaml`, and adds `vc-lab` and its `renderer`. `compose.mock.yaml` holds the stand-in Keycloak, the mock Adapter, the Gateway and the Portal. `compose.mimoto.yaml` is a local-only overlay, `compose.traefik-tls.yaml` adds HTTPS to Traefik, and `compose.certify-build.yaml` builds the plugin jar. `.env`'s `COMPOSE_FILE` picks the files a host runs. A deployment's section says which files and services to deploy, what it needs from the other deployments, the Compose variables it reads, its services (images, environment, mounted files), and the fixtures a deployment replaces. Sections after the five are about all of them: the installations' values, the URLs credentials carry, the ingress allowlist and the start order.
 
-| Deployment | Folder | Holds |
+| Deployment | Compose files | Holds |
 |---|---|---|
-| [Issuer](#issuer) | `vc-stack/issuer/` | Postgres, Certify, certify-nginx, the mock VDR |
-| [Gateway](#gateway) | `vc-stack/gateway/` | the Gateway (the optional Approval gate Certify's Data-provider plugin asks) |
-| [Verify](#verify) | `vc-stack/verify/` | Verify's Postgres, the verifier service, the Verify UI |
-| [Mock Adapter](#mock-adapter) | `vc-stack/mock-adapter/` | the mock Adapter |
-| [Demo](#demo) | `vc-stack/demo/` | everything else: Keycloak, the Portal, Mimoto, Inji Web, the public gateway |
+| [Issuer](#issuer) | `compose.database.yaml`, `compose.certify.yaml`, `compose.trust.yaml` | Postgres, Certify, Certify's nginx, template-sync, the VDR and the VCGA |
+| [Gateway](#gateway) | `compose.mock.yaml` (profile `portal-gateway`) | the Gateway (the optional Approval gate Certify's Data-provider plugin asks) |
+| [Verify](#verify) | `compose.verify.yaml` | the verifier service, the Verify UI; their database is on the Issuer's Postgres |
+| [Mock Adapter](#mock-adapter) | `compose.mock.yaml` | the mock Adapter |
+| [Demo](#demo) | `compose.mock.yaml`, `compose.web-wallet.yaml`, `compose.traefik.yaml` (and `compose.traefik-tls.yaml`), `compose.yaml`'s own services, `compose.mimoto.yaml` | everything else: Keycloak, the Portal, Inji Web, Traefik, VC Lab and its renderer, Mimoto |
 
 ## The two asks
 
 Both travel with this page. Each is a request to the infra team, made with the handover by 2026-11-20 and needed in place for both installations by 2026-12-18, the hackathon chain deadline.
 
-1. **Stable public hostnames.** Thas asks for stable public hostnames for every URL in [URLs in credentials or fetched by verifiers](#urls-in-credentials-or-fetched-by-verifiers), per installation, from the first real issuance: Certify's public base URL, which is the hostname of the ingress in front of the Issuer (it becomes the credential issuer and the host of every status-list URL and of the JSON-LD contexts, which the ingress takes from the `vdr` container), and the Authorization Server's issuer. A credential carries these URLs for life, so Dev and UAT credentials are throwaway because their URLs encode the environment.
-2. **Signing-key custody.** Thas asks the infra team to hold the signing key of each Certify instance. Certify supports a PKCS12 keystore (today's local form: Certify creates `local.p12` in its keystore mount on first start) or PKCS#11 (an HSM); the keystore type, path and password are `mosip.kernel.keymanager.hsm.*` in `vc-stack/config/certify-default.properties`.
+1. **Stable public hostnames.** Thas asks for stable public hostnames for every URL in [URLs in credentials or fetched by verifiers](#urls-in-credentials-or-fetched-by-verifiers), per installation, from the first real issuance: Certify's public base URL, `CERTIFY_PUBLIC_BASE_URL` (it becomes the credential issuer and the host of every status-list URL), the VDR's base URL, `VDR_BASE_URL` (the host of the JSON-LD contexts), and the Authorization Server's issuer. A credential carries these URLs for life, so Dev and UAT credentials are throwaway because their URLs encode the environment.
+2. **Signing-key custody.** Thas asks the infra team to hold the signing key of each Certify instance. Certify supports a PKCS12 keystore (today's local form: `scripts/deploy.sh` generates `local.p12` in `deploy/<name>/private_key/CERTIFY_PKCS12/`, Certify's keystore mount, when it is missing) or PKCS#11 (an HSM); the keystore path, type and password are `mosip.kernel.keymanager.hsm.*` in `deploy/base/certify-default.properties`, the type and password from `KEYSTORE_TYPE` and `KEYSTORE_PASS` in `.env`.
 
 ## Servers
 
-Two servers run the stack, each a Compose file that includes some of the five folders. Both run in the Compose project `vc-stack`, so a file run alone shares the full stack's volumes, keystore and DID; a folder or file run alone passes `--env-file vc-stack/.env`.
+Every server runs `scripts/deploy.sh <installation>` in a checkout of this repo, with its own `.env`. `.env`'s `COMPOSE_FILE` names the Compose files it runs: `.env.example` sets `compose.database.yaml:compose.certify.yaml`, and names `compose.yaml:compose.mock.yaml` as the full local stack. Every file runs in the Compose project `COMPOSE_PROJECT_NAME` (`vc-stack` in `.env.example`), and the networks and volumes carry that name, so files run in one project share the database, the volumes and the networks.
 
-| Server | Compose file | Deployments | What it is |
-|---|---|---|---|
-| transcript-demo | `vc-stack/compose.yaml` | Issuer, Gateway, Verify, Mock Adapter, Demo | The demo server: the whole stack, with the stand-in Keycloak, for showing the journey end to end. Host `*.transcript-demo.ait-vc.dpi.ait.ac.th` (the infra team's), which was the Dev environment before the split |
-| issuer-dev | `vc-stack/issuer-dev.yaml` | Issuer, Gateway, Mock Adapter | The dev server, for integrating real components with the Issuer. It runs against infra's Keycloak (`AUTH_SERVER_*` set to it, [Authorization Server](#authorization-server)), and drops the Mock Adapter once infra's Adapter serves both the record and the eligibility: the include of `mock-adapter/` leaves `issuer-dev.yaml`, and `CERTIFY_RECORD_URL` and `GATEWAY_ELIGIBILITY_URL` in `vc-stack/.env` name infra's Adapter |
+The `Deployment` workflow picks the environment from the ref, checks out only `deploy/<installation>`, `deploy/base`, `scripts` and `docker` beside the root files (a sparse checkout), and runs `scripts/deploy.sh <installation> --tag <tag>` (with `--wipe` when asked). When that fails it checks out the last verified commit and runs `scripts/deploy.sh` again.
 
-Each stack has a no-Gateway form: the same Compose file with `gateway/` left out, merging `vc-stack/issuer/no-gateway.yaml` over the Issuer's file, which sets Certify's plugin switch off in its environment. The Issuer then asks no Gateway and issues every record the Adapter serves to whoever may sign in at the Authorization Server. Every script runs the form `COMPOSE_FILE` names (relative to `vc-stack/`), for example `COMPOSE_FILE=compose-no-gateway.yaml ./run-demo.sh`, so a run without the Gateway edits no committed file.
-
-| No-Gateway form | Stack | Certify's environment |
+| Environment | Ref | Server |
 |---|---|---|
-| `vc-stack/compose-no-gateway.yaml` | `vc-stack/compose.yaml` | `MOSIP_CERTIFY_GATEWAY_ENABLED=false`, `MOSIP_CERTIFY_GATEWAY_URL=NO GATEWAY` |
-| `vc-stack/issuer-dev-no-gateway.yaml` | `vc-stack/issuer-dev.yaml` | `MOSIP_CERTIFY_GATEWAY_ENABLED=false`, `MOSIP_CERTIFY_GATEWAY_URL=NO GATEWAY` |
+| dev | a `v*` tag, cut from `dev` by `scripts/release.sh` | The GCE VM issuer-dev (`issuer-dev-vm`) |
+| uat | branch `uat`, by `scripts/release.sh promote uat` | The GCE VM issuer-uat (`issuer-uat-vm`) |
+| production | branch `main`, by `scripts/release.sh promote main` | The campus VM `ait-itserv-vm` |
 
-issuer-dev runs `docker compose --env-file vc-stack/.env -f vc-stack/issuer-dev.yaml up -d --build`, then `./vc-stack/bootstrap.sh --did-refresh`, after every `compose up`. It writes Certify's live `did:key` (a fresh keystore's new key) to every `credential_config` row and to `CERTIFY_DID` in `vc-stack/.env`, which a credential's issuer reads, and moves the AIT row's context URL to `<CERTIFY_PUBLIC_BASE_URL>/contexts/transcript/v1.json` (an `https` base, the ingress's hostname); it recreates Certify only when something changed. Without it Certify signs as the seed's placeholder DID, and no verifier accepts the credential. The plain `compose up` leaves the seed's `http://host.docker.internal:9098`, which is Demo's `public-gateway` and does not exist on issuer-dev. The refresh covers only the AIT row: the hackathon rows keep the seed's URLs ([URLs](#urls-in-credentials-or-fetched-by-verifiers) has the workaround). `./vc-stack/issuer-smoke.sh` checks it (Certify with the Data-provider plugin and the gate as configured, the DID it signs as, the issuer metadata, the contexts, and with the gate on every persona through the Gateway and `gateway_error` with the Adapter down). It has no Authorization Server of its own, so it issues no credential; the full-stack `smoke.sh` does.
+`compose.traefik-tls.yaml` gives the dev server's `COMPOSE_FILE` in its comment: `compose.database.yaml:compose.certify.yaml:compose.verify.yaml:compose.web-wallet.yaml:compose.traefik.yaml:compose.traefik-tls.yaml`. That list has no `compose.mock.yaml`, so no stand-in Keycloak, mock Adapter, Gateway or Portal. issuer-dev runs against infra's Keycloak (`AUTH_SERVER_*` set to it, [Authorization Server](#authorization-server)), and `CERTIFY_RECORD_URL` names infra's Adapter (`.env.example` gives the Dev and UAT URLs as comments).
 
-issuer-dev's ingress is infra's. It routes the OpenID4VCI paths, `/.well-known/` and `/contexts/` to `certify-nginx`, the Issuer's single entry point, which proxies `/contexts/` to `vdr`, and its hostname is the public base URL, `CERTIFY_PUBLIC_BASE_URL` in `vc-stack/.env`. [Issuer → Ingress the Issuer needs](#ingress-the-issuer-needs) lists the paths. On transcript-demo the same routes are `public-gateway`'s, in Demo.
+transcript-demo is the demo server: the whole stack, with the stand-in Keycloak, for showing the journey end to end. Its host is `*.transcript-demo.ait-vc.dpi.ait.ac.th` (the infra team's). This repo records neither its `.env` nor the Compose files it runs.
 
-issuer-dev's hostname is not recorded here yet.
+The gate is set in `.env`. `MOSIP_CERTIFY_GATEWAY_ENABLED` and `MOSIP_CERTIFY_GATEWAY_URL` reach Certify's environment and win over the installation's properties; `.env.example` sets the gate off (`false` and `NO GATEWAY`). The Issuer then asks no Gateway and issues every record the Adapter serves to whoever may sign in at the Authorization Server. The Gateway itself runs only with Compose's `portal-gateway` profile (`docker compose --profile portal-gateway up -d`), which the Portal shares.
+
+`scripts/deploy.sh` does, in order:
+
+1. When `deploy/<installation>/private_key/CERTIFY_PKCS12/local.p12` is missing, generates it (`tools did --generate`). It then writes the keystore's `did:key` to `CERTIFY_DID` in `.env`, which a credential's issuer reads.
+2. Checks `.env` with `scripts/check-env.sh`: every key of `.env.example` must be in `.env`, and its critical keys (among them `CERTIFY_PUBLIC_BASE_URL`, `AUTH_SERVER_ISSUER`, `AUTH_SERVER_JWKS_URL`, `CERTIFY_DID`, `CERTIFY_RECORD_URL`, `VDR_BASE_URL` and `CERTIFY_DB_PASSWORD`) must not be empty.
+3. Writes `IMAGE_TAG` and `INSTALLATION` to `.env`, then pulls the images (`docker compose pull`), or builds them with `--build` (`scripts/build.sh`).
+4. Runs `docker compose down`, or with `--wipe` `docker compose --profile '*' down -v`, then `docker compose up -d`.
+5. Sets the Portal's database role ([The Portal's database role](#the-portals-database-role)).
+6. Waits for Certify's issuer metadata at `CERTIFY_PUBLIC_BASE_URL`, then runs `scripts/smoke-test-certify.sh` against it: Certify's health, its DID document and keys, the issuer metadata and the status list. It issues no credential.
+
+At every start `template-sync` writes the installation's credential configurations into Certify's database, with every context URL on `VDR_BASE_URL` and every `did_url` the keystore's `did:key` ([`template-sync`](#template-sync)).
+
+Traefik (`compose.traefik.yaml`) is the ingress. It routes by host: each service with a Traefik router gets the host its `TRAEFIK_*_RULE` variable names, every path included. Certify's host, `TRAEFIK_CERTIFY_RULE`, goes to Certify's nginx, the Issuer's single entry point, and its hostname is the public base URL, `CERTIFY_PUBLIC_BASE_URL` in `.env`. [Issuer → Ingress the Issuer needs](#ingress-the-issuer-needs) lists the paths that must be public.
 
 ## Issuer
 
-**Deploy:** `vc-stack/issuer/` (`vc-stack/issuer/compose.yaml`; `vc-stack/issuer-dev.yaml` runs it beside the Gateway and the Mock Adapter).
+**Deploy:** `compose.database.yaml` (`database`), `compose.certify.yaml` (`certify`, `nginx`, `template-sync`) and `compose.trust.yaml` (`vdr`, `vcga`); `compose.yaml` includes all three.
 
-The Issuer is the deployment of Certify and what it needs to sign: Postgres, Certify with the Data-provider plugin, certify-nginx, and the mock VDR that serves the Issuer's JSON-LD contexts until the real VDR does. Every service it depends on is in the folder, so it runs alone. With the gate on, as each installation's properties set it, Certify's plugin calls the Gateway ([Gateway](#gateway)) on every credential request, so a request is refused with `gateway_error` unless the Gateway folder runs beside this one. With the gate off (`mosip.certify.gateway.enabled=false` and `mosip.certify.gateway.url=NO GATEWAY`, set through Certify's environment as the [no-Gateway forms](#servers) do), it calls no Gateway.
+The Issuer is the deployment of Certify and what it needs to sign: Postgres, Certify with the Data-provider plugin, Certify's nginx, template-sync, which writes the installation's credential configurations into Certify's database, and the static VDR and VCGA. The VDR serves the Issuer's JSON-LD contexts until the real VDR does. Certify depends only on `database` and `template-sync`, so `compose.database.yaml` and `compose.certify.yaml` run alone (`.env.example`'s `COMPOSE_FILE`). The same Postgres holds Verify's database, `inji_verify`. With the gate on, Certify's plugin calls the Gateway ([Gateway](#gateway)) on every credential request, so a request is refused with `gateway_error` unless the Gateway runs. With the gate off (`MOSIP_CERTIFY_GATEWAY_ENABLED=false` and `MOSIP_CERTIFY_GATEWAY_URL=NO GATEWAY` in `.env`, [Servers](#servers)), it calls no Gateway.
 
 **Needs from the other deployments:**
 
-- **The Authorization Server**: the five `AUTH_SERVER_*` settings ([Authorization Server](#authorization-server)). The stand-in is Keycloak in Demo; issuer-dev uses infra's Keycloak.
-- **The Adapter**: `CERTIFY_RECORD_URL`, the whole URL of the student's record with `{sub}` where the plugin puts the token's `sub` (for the SIS Adapter, `.../student/{sub}/transcript`); unset, the Mock Adapter's, `http://adapter:8000/student/{sub}/transcript` for both installations ([Mock Adapter](#mock-adapter)). A URL that is not `http(s)` or holds no `{sub}` stops Certify at startup; with no Adapter answer, the Issuer fails with `adapter_error`.
-- **The Gateway** ([Gateway](#gateway)), with the gate on only, by name on the shared Docker network: `http://gateway:8000`, the URL in the installation's Certify properties. The plugin asks its `POST /evaluations` before it fetches a record; with no Gateway answer, the Issuer fails closed with `gateway_error`.
+- **The Authorization Server**: `AUTH_SERVER_ISSUER` and `AUTH_SERVER_JWKS_URL` in `.env` ([Authorization Server](#authorization-server)). The stand-in is Keycloak in Demo; issuer-dev uses infra's Keycloak.
+- **The Adapter**: `CERTIFY_RECORD_URL`, the whole URL of the student's record with `{sub}` where the plugin puts the token's `sub` (for the SIS Adapter, `.../student/{sub}/transcript`). `.env.example` sets the Mock Adapter's through Traefik, `http://adapter.localhost/student/{sub}/transcript` ([Mock Adapter](#mock-adapter)). A URL that is not `http(s)` or holds no `{sub}` stops Certify at startup; with no Adapter answer, the Issuer fails with `adapter_error`.
+- **The Gateway** ([Gateway](#gateway)), with the gate on only: `MOSIP_CERTIFY_GATEWAY_URL`, or the properties' `http://gateway:8000` when `.env` leaves it empty. The plugin asks its `POST /evaluations` before it fetches a record; with no Gateway answer, the Issuer fails closed with `gateway_error`.
 - **The Gateway token**, with the gate on only: the plugin's `mosip.certify.gateway.auth-token` (in the Issuer) equals the Gateway's `GATEWAY_AUTH_TOKEN`, and no other deployment holds it.
-- **URLs**: `CERTIFY_PUBLIC_BASE_URL`, the hostname of the ingress in front of the Issuer, which also serves `/contexts/` (through `certify-nginx` to `vdr`). Nothing from Verify.
+- **URLs**: `CERTIFY_PUBLIC_BASE_URL`, the hostname of the ingress in front of Certify, and `VDR_BASE_URL`, the VDR's, which template-sync writes into every context URL. Nothing from Verify.
+
+Certify is on `certify-network` only. It reaches the Adapter and the Gateway, which are on `mock-network`, as a browser does: its `extra_hosts` map `adapter.localhost`, `gateway.localhost` and the other `*.localhost` names to the host, where Traefik answers them.
 
 ### Services
 
 | Compose service | Component | Image | Deployed |
 |---|---|---|---|
-| `database` | Postgres: Certify's database | `postgres:15` | yes |
-| `certify` | Inji Certify, with the Data-provider plugin | `injistack/inji-certify-with-plugins:0.14.0` | yes |
-| `certify-nginx` | Certify's nginx | `nginx:stable` | yes |
-| `vdr` | The static mock VDR (JSON-LD contexts) | `nginx:stable` | yes |
+| `database` | Postgres: Certify's database and Verify's | `postgres:15` | yes |
+| `certify` | Inji Certify, with the Data-provider plugin in the image | `${CERTIFY_IMAGE:-ghcr.io/mosip-asia/ait-certify:${IMAGE_TAG}}`, built from `docker/Dockerfile.certify` | yes |
+| `nginx` | Certify's nginx (network aliases `certify-nginx` and `issuer`) | `nginx:stable` | yes |
+| `template-sync` | Writes the credential configurations into Certify's database, then exits | `ghcr.io/mosip-asia/ait-vc:${IMAGE_TAG}`, built from `docker/Dockerfile.ait-vc` | yes |
+| `vdr` | The static mock VDR (JSON-LD contexts, templates, assets) | `nginx:stable` | yes |
+| `vcga` | The static VCGA (issuer registry, trusted verifiers) | `nginx:stable` | yes |
 
 Stock images are pinned by tag as committed; `nginx:stable` and `postgres:15` are moving tags, which infra may pin by digest.
 
-Where the images come from: CI publishes no image. The `Plugin` workflow publishes only the plugin jar, as a workflow artifact ([Plugin jar](#plugin-jar)); the `Test` workflow never publishes. The images Thas builds (the Gateway, the Mock Adapter and the Portal) are built by `run-demo.sh` (`docker compose build`, every image of the stack form: `demo-app`, `adapter` and, unless a no-Gateway form runs, `gateway`) from the Dockerfiles of the commit being run, with the repository root as build context. No registry exists yet (owner's decision), so infra builds them from the tagged commit the same way. The spec named two built images (Gateway, Portal) and a CI publication; the Mock Adapter is a third, and nothing is published.
+Where the images come from: CI (`.github/workflows/ci.yml`, on a `v*` tag or by hand) builds the images Thas builds with `scripts/build.sh` and pushes them to GHCR, tagged with the tag: `ait-certify` (Certify with the plugin), `ait-verify-ui`, `ait-vc` (the Gateway, the Portal, template-sync, VC Lab and the tools; also tagged `ait-vc-lab` and `ait-certify-template-sync`), `ait-renderer` and `ait-mimoto`. Run by hand, it pushes only when its `push` input is on (the default). `scripts/deploy.sh` pulls them for `IMAGE_TAG`, or builds them from the checkout with `--build`. The mock Adapter has no image name: Compose builds it from `mock/adapter/Dockerfile`.
 
 ### Compose variables
 
-Compose substitutes these from `vc-stack/.env` (written by `bootstrap.sh` with the local defaults, copied from the VM's `app.env` by the `Deploy` workflow), in the Compose file and in the installation's `authorization-server.env`. The `KEYCLOAK_*` ones only build the stand-in values of the `AUTH_SERVER_*` settings; an environment that sets those five needs none of them.
+Compose substitutes these from `.env`, which a server copies from `.env.example` and `scripts/check-env.sh` checks. `.env.example`'s value is the local default.
 
 | Variable | Used by | Local default | A deployment sets |
 |---|---|---|---|
-| `INSTALLATION` | every per-installation mount and env file | none, required | `ait` or `hackathon` |
-| `CERTIFY_PUBLIC_BASE_URL` | `certify` (domain URL, allowed audience) | `http://certify-nginx` | Certify's public base URL: the ingress's hostname (ask 1, [URLs](#urls-in-credentials-or-fetched-by-verifiers)) |
-| `CERTIFY_DB_PASSWORD` | `database`, where `scripts/deploy.sh` sets it on the Portal's role `certify_reader` ([The Portal's database role](#the-portals-database-role)) | `certify_reader_local` (`.env.example`) | a password of its own; required: `scripts/check-env.sh` fails the deploy without it |
-| `CERTIFY_DID` | `certify` (the properties' `did-url`: a credential's issuer, `did.json`'s id) | the seed's placeholder `did:key`, until `bootstrap.sh --did-refresh` writes the live one | nothing: `--did-refresh` writes it after every `compose up` |
-| `CERTIFY_RECORD_URL` | `certify` (the properties' `mosip.certify.adapter.record-url`, the record URL with `{sub}`), passed only when set | unset: the properties fall back to the Mock Adapter's, `http://adapter:8000/student/{sub}/transcript` (both installations) | the SIS Adapter's `.../student/{sub}/transcript` (issuer-dev sets it in `app.env`) |
-| `MOSIP_CERTIFY_GATEWAY_ENABLED` | `certify` (the plugin's switch, `mosip.certify.gateway.enabled`, over the properties' value), passed only when set | unset: the properties' `true`, the gate on | `false` for a run without the Gateway, with `MOSIP_CERTIFY_GATEWAY_URL=NO GATEWAY`; the no-Gateway forms set both whatever `.env` says |
-| `MOSIP_CERTIFY_GATEWAY_URL` | `certify` (`mosip.certify.gateway.url`, over the properties' value), passed only when set | unset: the properties' `http://gateway:8000` | `NO GATEWAY` with the gate off, or another Gateway's `http(s)` URL with it on |
-| `AUTH_SERVER_ISSUER` | `certify`, through `authorization-server.env` | the stand-in realm's ([Authorization Server](#authorization-server)) | the environment's Authorization Server, when it is not the stand-in (ask 1) |
-| `AUTH_SERVER_JWKS_URL` | `certify`, through `authorization-server.env` | the stand-in realm's | the environment's Authorization Server, when it is not the stand-in |
-| `AUTH_SERVER_TOKEN_ENDPOINT` | through `authorization-server.env`; not read by Certify | the stand-in realm's | the environment's Authorization Server, when it is not the stand-in |
-| `AUTH_SERVER_PUBLIC_URL` | through `authorization-server.env`; not read by Certify | the stand-in realm's | the environment's Authorization Server, when it is not the stand-in |
-| `AUTH_SERVER_WALLET_CLIENT_ID` | `certify` (the first allowed audience), through `authorization-server.env` | the stand-in realm's | the environment's Authorization Server, when it is not the stand-in |
-| `KEYCLOAK_DOCKER_AUTH_SERVER` | the stand-in values of `AUTH_SERVER_ISSUER` and `AUTH_SERVER_TOKEN_ENDPOINT` | `http://keycloak:8080` | the stand-in's issuer base; its tokens carry `iss=<this>/realms/<realm>` |
-| `KEYCLOAK_INTERNAL_BASE_URL` | the stand-in value of `AUTH_SERVER_JWKS_URL` | `http://host.docker.internal:9080` | a URL from which Certify fetches the stand-in realm's keys |
-| `KEYCLOAK_PUBLIC_BASE_URL` | the stand-in value of `AUTH_SERVER_PUBLIC_URL` | `http://localhost:9080` | the stand-in Keycloak's browser-facing URL |
-
-`bootstrap.sh` also reads `vc-stack/.env` for values Compose does not use: `PUBLIC_BASE_URL`, `STUDENT_CONTEXT_URL` (the AIT context URL, below) and the harness's `MIMOTO_PUBLIC_BASE_URL` and `OIDC_P12_PASSWORD`.
+| `COMPOSE_PROJECT_NAME` | every network and volume name | `vc-stack` | the project its files share |
+| `INSTALLATION` | every per-installation mount and volume name | `ait` | `ait` or `hackathon`; `scripts/deploy.sh` writes it from its argument |
+| `IMAGE_TAG` | `certify` and `template-sync`'s images | `latest` | the release tag; `scripts/deploy.sh --tag` writes it |
+| `CERTIFY_IMAGE` | `certify`'s image, over `ghcr.io/mosip-asia/ait-certify:${IMAGE_TAG}` | not in `.env.example` | another Certify image, if any |
+| `POSTGRES_USER` | `database`, `template-sync` | `postgres` | the superuser |
+| `POSTGRES_PASSWORD` | `database`, `template-sync` | `postgres` | a password of its own ([Fixtures to replace](#fixtures-to-replace)) |
+| `CERTIFY_DB_PASSWORD` | `database`, where `scripts/deploy.sh` sets it on the Portal's role `certify_reader` ([The Portal's database role](#the-portals-database-role)) | `certify_reader_local` | a password of its own; required: `scripts/check-env.sh` fails the deploy without it |
+| `CERTIFY_PUBLIC_BASE_URL` | `certify` (`mosip_certify_domain_url`: the credential issuer, the status-list URLs, an allowed audience) | `http://issuer.localhost` | Certify's public base URL: the ingress's hostname (ask 1, [URLs](#urls-in-credentials-or-fetched-by-verifiers)) |
+| `CERTIFY_DID` | `certify` (the properties' `did-url`: a credential's issuer, `did.json`'s id) | a placeholder `did:key`, until `scripts/deploy.sh` writes the keystore's | nothing: `scripts/deploy.sh` writes it at every run |
+| `CERTIFY_RECORD_URL` | `certify` (the properties' `mosip.certify.adapter.record-url`, the record URL with `{sub}`) | `http://adapter.localhost/student/{sub}/transcript`, the Mock Adapter through Traefik | the SIS Adapter's `.../student/{sub}/transcript`; required |
+| `KEYSTORE_TYPE` | `certify` (`mosip.kernel.keymanager.hsm.keystore-type`) | `PKCS12` | `PKCS11` for an HSM (ask 2) |
+| `KEYSTORE_PASS` | `certify` (`mosip.kernel.keymanager.hsm.keystore-pass`) | `local` | the keystore's own password (ask 2) |
+| `MOSIP_CERTIFY_GATEWAY_ENABLED` | `certify` (the plugin's switch, `mosip.certify.gateway.enabled`, over the properties' `true`) | `false`, the gate off | `true` to run with the Gateway |
+| `MOSIP_CERTIFY_GATEWAY_URL` | `certify` (`mosip.certify.gateway.url`, over the properties' `http://gateway:8000`) | `NO GATEWAY` | `NO GATEWAY` with the gate off, or the Gateway's `http(s)` URL with it on |
+| `AUTH_SERVER_ISSUER` | `certify` (the properties' authorization URL and issuer URI) | `https://oauth-dev.ait-itserv.dpi.ait.ac.th/realms/ait-dev` | the environment's Authorization Server (ask 1); required |
+| `AUTH_SERVER_JWKS_URL` | `certify` (the properties' JWK set URI) | `http://service:8090/v1/certify/.well-known/jwks.json` | the environment's Authorization Server; required |
+| `VDR_BASE_URL` | `template-sync` (every context and asset URL of the credential configurations) | `http://vdr.localhost` | the VDR's public hostname (ask 1); required |
+| `TRAEFIK_CERTIFY_RULE` | `nginx`'s Traefik router | ``Host(`issuer.localhost`)`` | the host of `CERTIFY_PUBLIC_BASE_URL` |
+| `TRAEFIK_VDR_RULE` | `vdr`'s Traefik router | ``Host(`vdr.localhost`)`` | the host of `VDR_BASE_URL` |
+| `TRAEFIK_VCGA_RULE` | `vcga`'s Traefik router | ``Host(`vcga.localhost`)`` | the VCGA's host |
 
 ### Authorization Server
 
-What an installation trusts is five settings in `installations/<name>/authorization-server.env`, the only configuration files that name a realm path. Compose reads that file as an `env_file` of `certify` and `demo-app`; `bootstrap.sh` and `smoke.sh` read it back through `docker compose config`, so every reader sees the same values. Each line is `KEY=${KEY:-<stand-in value>}`: an environment that sets the variable in `vc-stack/.env` (on the VM, `app.env`) wins, and one that does not runs against the installation's stand-in Keycloak realm. Pointing an installation at another server, infra's Keycloak on issuer-dev or the campus realm, is setting the five variables there; no file changes. The stand-in values follow the `KEYCLOAK_*` Compose variables above.
+Certify reads two settings, `AUTH_SERVER_ISSUER` and `AUTH_SERVER_JWKS_URL`, from `.env`; both are critical for `scripts/check-env.sh`. The installation's properties map them to `mosip.certify.authorization.url`, `mosip.certify.authn.issuer-uri` and `mosip.certify.authn.jwk-set-uri`. Certify reads no wallet client.
 
-| Setting | Read by | `ait`, local and CI | `hackathon`, local and CI | Another environment |
+What an installation's Portal trusts is five settings in `deploy/<name>/authorization-server.env`, which Compose reads as an `env_file` of `demo-app` only. Each line is `KEY=${KEY:-<stand-in value>}`: an environment that sets the variable in `.env` wins, and one that does not gets the installation's stand-in Keycloak realm. Pointing an installation at another server, infra's Keycloak on issuer-dev or the campus realm, is setting the variables in `.env`; no file changes. The stand-in values follow `KEYCLOAK_DOCKER_AUTH_SERVER`, `KEYCLOAK_INTERNAL_BASE_URL` and `KEYCLOAK_PUBLIC_BASE_URL` (each `http://auth.localhost` in `.env.example` and in the file's own fallback).
+
+| Setting | Read by | `ait` stand-in | `hackathon` stand-in | Another environment |
 |---|---|---|---|---|
-| `AUTH_SERVER_ISSUER` | Certify (`mosip.certify.authorization.url`, `mosip.certify.authn.issuer-uri`, so its metadata's `authorization_servers`); the phone metadata's rewrite | `http://keycloak:8080/realms/inji` | `http://keycloak:8080/realms/hackathon` | The server's issuer, exactly as its tokens carry `iss`, reachable from Mimoto in the network |
-| `AUTH_SERVER_JWKS_URL` | Certify (`mosip.certify.authn.jwk-set-uri`) | `http://host.docker.internal:9080/realms/inji/protocol/openid-connect/certs` | `http://host.docker.internal:9080/realms/hackathon/protocol/openid-connect/certs` | The server's JWKS URL, reachable from Certify |
-| `AUTH_SERVER_TOKEN_ENDPOINT` | Mimoto's issuer list (`authorization_audience`, `proxy_token_endpoint`), rendered by `src/tools/render_mimoto_issuers_config.py` and patched by `bootstrap.sh`; the smoke's token request | `http://keycloak:8080/realms/inji/protocol/openid-connect/token` | `http://keycloak:8080/realms/hackathon/protocol/openid-connect/token` | The server's token endpoint, reachable in the network |
-| `AUTH_SERVER_PUBLIC_URL` | The Portal's sign-out link; `bootstrap.sh` and `smoke.sh` (Mimoto's `authorization_endpoint` must start with it); the phone metadata | `http://localhost:9080/realms/inji` | `http://localhost:9080/realms/hackathon` | The issuer as a browser reaches it; for a server with one public name, the issuer itself |
-| `AUTH_SERVER_WALLET_CLIENT_ID` | Mimoto's issuer list (`client_id`); Certify's first allowed audience; the Portal's sign-out link | `wallet-demo` | `wallet-demo` | The client the server registers for Mimoto (test harness) |
+| `AUTH_SERVER_ISSUER` | Certify (`mosip.certify.authorization.url`, `mosip.certify.authn.issuer-uri`, so its metadata's `authorization_servers`); the phone metadata's rewrite | `http://auth.localhost/realms/ait` | `http://auth.localhost/realms/hackathon` | The server's issuer, exactly as its tokens carry `iss` |
+| `AUTH_SERVER_JWKS_URL` | Certify (`mosip.certify.authn.jwk-set-uri`) | `http://auth.localhost/realms/ait/protocol/openid-connect/certs` | `http://auth.localhost/realms/hackathon/protocol/openid-connect/certs` | The server's JWKS URL, reachable from Certify |
+| `AUTH_SERVER_TOKEN_ENDPOINT` | Mimoto's issuer list (`authorization_audience`, `proxy_token_endpoint`), rendered by `src/tools/render_mimoto_issuers_config.py` | `http://auth.localhost/realms/ait/protocol/openid-connect/token` | `http://auth.localhost/realms/hackathon/protocol/openid-connect/token` | The server's token endpoint |
+| `AUTH_SERVER_PUBLIC_URL` | The Portal's sign-out link; the phone metadata | `http://auth.localhost/realms/ait` | `http://auth.localhost/realms/hackathon` | The issuer as a browser reaches it; for a server with one public name, the issuer itself |
+| `AUTH_SERVER_WALLET_CLIENT_ID` | Mimoto's issuer list (`client_id`); the Portal's sign-out link | `wallet-demo` | `wallet-demo` | The client the server registers for the wallet |
 
-The Issuer reads only the issuer, the JWKS URL and the wallet client; the other two are Demo's ([Demo](#demo)). transcript-demo runs the stand-in today: `app.env` sets no `AUTH_SERVER_*` variable, so its values are the stand-in's with the VM's `KEYCLOAK_PUBLIC_BASE_URL`. `smoke.sh` runs only against the stand-in, because its direct-access grant on the `smoke` client needs the realm's test users; it fails unless the stand-in realm is the configured issuer. The Keycloak containers in Demo keep running whichever server is configured.
+Certify reads only the issuer and the JWKS URL, and only from `.env`; the file's values reach the Portal ([Demo](#demo)). `.env.example` sets `AUTH_SERVER_ISSUER`, `AUTH_SERVER_JWKS_URL` and `AUTH_SERVER_WALLET_CLIENT_ID`, so those win over the file's stand-in values wherever `.env` is copied from it. The stand-in `keycloak` in Demo keeps running whichever server is configured.
 
 ### Plugin jar
 
-- **One generic artifact**, `issuer-data-provider-plugin.jar`, built from `plugin/` against `io.inji.certify:certify-integration-api:0.14.0` (Java 21, every dependency `provided`, so the jar carries one class). The same jar serves every installation; ten keys in the installation's Certify properties configure it: the plugin selection and scan package, `mosip.certify.adapter.record-url` (from `CERTIFY_RECORD_URL`, an `http(s)` URL holding `{sub}`) and its two timeouts, the switch `mosip.certify.gateway.enabled`, and the Gateway's URL, token and two timeouts. The switch is required, `true` or `false`: with `true` the URL is an `http(s)` URL and the token is required; with `false` the URL is the literal `NO GATEWAY` and the token and timeouts are not read. A missing, non-boolean or contradictory setting stops Certify at startup. Certify's log names the setting: `IssuerDataProviderPlugin selected: gateway.enabled=<true|false>, Gateway <URL or NO GATEWAY>, Adapter <URL>`.
-- **How infra receives it** (proposed default): the `Plugin` workflow's artifact of the tagged commit. The workflow runs on every push to a branch other than `main`, on pull requests and by hand; for a tag, run it by hand on the tag (Actions → Plugin → Run workflow). The artifact is named `issuer-data-provider-plugin-<commit sha>` and holds the jar; it expires with the repository's artifact retention, so infra keeps its own copy. The same jar can be built from the commit: `docker run --rm -v "$PWD/plugin:/src" -w /src maven:3.9-eclipse-temurin-21 mvn -q package` writes `plugin/target/issuer-data-provider-plugin.jar`.
-- **Mount**: a single file, read-only, at `/home/inji/additional_jars/issuer-data-provider-plugin.jar`, never the directory, which would hide the four jars bundled in the image. Compose refuses to start Certify when the file is missing. A changed jar needs Certify recreated and its nginx restarted. (The spec wrote `/home/mosip/additional_jars/`; the image's path is `/home/inji/`.)
+- **One generic artifact**, `issuer-data-provider-plugin.jar`, built from `src/issuer/` against `io.inji.certify:certify-integration-api:0.14.0` (Java 21, every dependency `provided`, so the jar carries one class). The same jar serves every installation; ten keys in the installation's Certify properties configure it: the plugin selection and scan package, `mosip.certify.adapter.record-url` (from `CERTIFY_RECORD_URL`, an `http(s)` URL holding `{sub}`) and its two timeouts, the switch `mosip.certify.gateway.enabled`, and the Gateway's URL, token and two timeouts. The switch is required, `true` or `false`: with `true` the URL is an `http(s)` URL and the token is required; with `false` the URL is the literal `NO GATEWAY` and the token and timeouts are not read. A missing, non-boolean or contradictory setting stops Certify at startup. Certify's log names the setting: `IssuerDataProviderPlugin selected: gateway.enabled=<true|false>, Gateway <URL or NO GATEWAY>, Adapter <URL>`.
+- **How infra receives it**: inside the image. `docker/Dockerfile.certify` builds the jar and copies it into `injistack/inji-certify-with-plugins:0.14.0` at `/home/inji/additional_jars/issuer-data-provider-plugin.jar`, which CI publishes as `ghcr.io/mosip-asia/ait-certify:<tag>`. CI also uploads the jar as the workflow artifact `issuer-data-provider-plugin-<commit sha>` and, for a `v*` tag, attaches it to the GitHub release. The same jar can be built from the commit: `docker compose -f compose.certify-build.yaml run --rm plugin-builder` writes `src/issuer/target/issuer-data-provider-plugin.jar`.
+- **Mount**: none in Compose. A deployment that mounts its own jar mounts a single file, read-only, at `/home/inji/additional_jars/issuer-data-provider-plugin.jar`, never the directory, which would hide the four jars bundled in the image. A changed jar needs a new image, or the file, and Certify recreated. (The spec wrote `/home/mosip/additional_jars/`; the image's path is `/home/inji/`.)
 
 ### Ingress the Issuer needs
 
-The Issuer has no public service of its own. An ingress in front of it, `public-gateway` on transcript-demo and infra's on issuer-dev, carries the paths below, and its hostname is `CERTIFY_PUBLIC_BASE_URL`. Everything else stays internal: in stock Certify the management, ledger-search, status and credential-configuration APIs are unauthenticated, and `certify-nginx` forwards every `/v1/certify/` path to Certify, so the ingress, not the nginx, does the blocking.
+The Issuer's public paths are on two hosts, both through Traefik: Certify's (`TRAEFIK_CERTIFY_RULE`, to `nginx`) and the VDR's (`TRAEFIK_VDR_RULE`, to `vdr`). Everything else stays internal: in stock Certify the management, ledger-search, status and credential-configuration APIs are unauthenticated, and Certify's nginx forwards every `/v1/certify/` path to Certify, so the ingress, not the nginx, does the blocking. Traefik's router for Certify's host passes every path today.
 
 | Path | Routes to | Why it is public |
 |---|---|---|
-| `/.well-known/openid-credential-issuer`, `/.well-known/did.json` | `certify-nginx` (port 80) | Wallets fetch the issuer metadata; the issuer's `did:web` resolves here |
-| `/v1/certify/.well-known/`, `/v1/certify/issuance/` | `certify-nginx` | The OpenID4VCI endpoints wallets call |
-| `GET /v1/certify/credentials/status-list/` | `certify-nginx` | Verifiers fetch the status list |
-| `/contexts/` | `certify-nginx`, which proxies to `vdr` | Verifiers fetch the JSON-LD contexts |
+| `/.well-known/openid-credential-issuer`, `/.well-known/did.json` | `nginx` (port 80), on Certify's host | Wallets fetch the issuer metadata; the issuer's DID document is here |
+| `/v1/certify/.well-known/`, `/v1/certify/issuance/` | `nginx`, on Certify's host | The OpenID4VCI endpoints wallets call |
+| `GET /v1/certify/credentials/status-list/` | `nginx`, on Certify's host | Verifiers fetch the status list |
+| `/contexts/` | `vdr` (port 80), on the VDR's host | Verifiers fetch the JSON-LD contexts |
 
-`vdr` publishes no host port; `certify-nginx` reaches it as `vdr:80` in the Docker network, so an ingress needs only `certify-nginx`. transcript-demo's `public-gateway` routes `/contexts/` to `vdr` itself.
+`deploy/base/certify-nginx.conf` also proxies `/contexts/` and `/assets/` to `vdr:80`. `vdr` is on `trust-network` and Certify's nginx on `certify-network` only, so in Compose those two routes don't reach it.
 
 ### `database`
 
+On `certify-network` and `verifier-network`, as `database` on both. No host port.
+
 | Kind | Name | Source | Scope | Notes |
 |---|---|---|---|---|
-| env | `POSTGRES_USER` | | shared | `postgres`, the superuser every service of the Issuer uses today |
-| env | `POSTGRES_PASSWORD` | | shared | Secret, committed test-only ([Fixtures to replace](#fixtures-to-replace)) |
+| env | `POSTGRES_USER` | | environment | `postgres` in `.env.example`, the superuser Certify, template-sync and Verify use today |
+| env | `POSTGRES_PASSWORD` | | environment | Secret, `postgres` in `.env.example`, test-only ([Fixtures to replace](#fixtures-to-replace)) |
 | env | `CERTIFY_DB_PASSWORD` | | environment | The password of the Portal's read-only role `certify_reader`, which `scripts/deploy.sh` sets from this container at every run ([The Portal's database role](#the-portals-database-role)) |
-| mount | `/docker-entrypoint-initdb.d/certify_init.sql` | `vc-stack/certify_init.sql` | shared | Certify's schema; runs on an empty data directory only |
-| mount | `/docker-entrypoint-initdb.d/certify_seed.sql` | `deploy/<name>/certify_seed.sql` | installation | The `credential_config` rows (templates, contexts, scopes); runs after `certify_init.sql`, on an empty data directory only |
-| mount | `/var/lib/postgresql/data` | `issuer-db` | shared | The named volume holding Certify's data, its signing key included (`certify.key_alias`, `certify.key_store`) |
-| port | `6440:5432` | | shared | Internal |
+| mount | `/docker-entrypoint-initdb.d/01_certify_init.sql` | `deploy/base/certify_init.sql` | shared | Certify's database `inji_certify` and its schema; runs on an empty data directory only |
+| mount | `/docker-entrypoint-initdb.d/02_verify_init.sql` | `deploy/base/verify_init.sql` | shared | Verify's database `inji_verify`; runs on an empty data directory only |
+| mount | `/var/lib/postgresql/data` | `issuer-db` | installation | The named volume holding both databases, Certify's signing-key rows included (`certify.key_alias`, `certify.key_store`) |
 
-The data lives in the named volume `issuer-db` (Docker names it `vc-stack_issuer-db`), so a redeploy, or a `down` then `up`, keeps Certify's signing key and its `did:key`. `bootstrap.sh --wipe` and the Deploy workflow's `wipe` remove it and renew both, and a changed `certify_seed.sql` still needs that wipe, since the seed runs on an empty data directory only. The key is in two places that move together or not at all: this volume's `key_alias` and `key_store` rows, and the master-key keystore under `vc-stack/data/CERTIFY_PKCS12/`. Verify and Demo bring their own Postgres.
+The data lives in the named volume `issuer-db`, named `${COMPOSE_PROJECT_NAME}_issuer-db_${INSTALLATION}` (`vc-stack_issuer-db_ait` on the local `ait` stack), so a redeploy, or a `down` then `up`, keeps it. `scripts/deploy.sh --wipe` removes it. The key is in two places: this volume's `key_alias` and `key_store` rows, and the keystore `deploy/<name>/private_key/CERTIFY_PKCS12/local.p12`, a bind-mounted directory (git-ignored) that `--wipe` leaves in place. No init script seeds `credential_config`: `template-sync` writes its rows at every start. `deploy/<name>/certify/certify_seed.sql` is the same rows as SQL (`certify-template-sync --generate-sql`), and no Compose file mounts it.
 
 ### `certify`
 
-Runs as `root` with `host.docker.internal` mapped to the host (the local context URLs use that name).
+Runs as `root`, with `host.docker.internal` and the `*.localhost` names (`vdr`, `vcga`, `issuer`, `verifier`, `wallet`, `auth`, `adapter`, `gateway`) mapped to the host. On `certify-network`, as `certify` and `service`. It starts once `database` is healthy and `template-sync` has finished. No host port.
 
 | Kind | Name | Source | Scope | Notes |
 |---|---|---|---|---|
-| env | `container_user` | | shared | `mosip` |
 | env | `active_profile_env` | | shared | `default, installation`: loads `certify-default.properties` and the installation's `certify-installation.properties` |
-| env | `SPRING_CONFIG_NAME` | | shared | `certify` |
-| env | `SPRING_CONFIG_LOCATION` | | shared | `/home/mosip/config/` |
-| env | `enable_certify_artifactory` | | shared | `false`: configuration from the mounts, nothing downloaded |
-| env | `download_hsm_client` | | shared | `false`; a PKCS#11 deployment changes it (ask 2) |
-| env | `mosip_certify_domain_url` | | environment | From `CERTIFY_PUBLIC_BASE_URL`: the credential issuer and the host of every status-list URL |
-| env | `CERTIFY_DID` | | environment | The properties' `did-url`, Certify's DID (a credential's issuer, `did.json`'s id): the live `did:key`, which `bootstrap.sh --did-refresh` writes to `vc-stack/.env`; the seed's placeholder until then |
-| env | `CERTIFY_RECORD_URL` | | environment | The properties' `mosip.certify.adapter.record-url`, passed only when `vc-stack/.env` sets it; unset, the properties fall back to the Mock Adapter's record URL |
-| env | `MOSIP_CERTIFY_GATEWAY_ENABLED` | | environment | The plugin's switch over the properties' `true`, passed only when `vc-stack/.env` sets it; the no-Gateway forms set it to `false` |
-| env | `MOSIP_CERTIFY_GATEWAY_URL` | | environment | The Gateway's URL over the properties' `http://gateway:8000`, passed only when `vc-stack/.env` sets it; the no-Gateway forms set it to `NO GATEWAY` |
-| env_file | `deploy/<name>/authorization-server.env` | | installation | The Authorization Server's five settings ([Authorization Server](#authorization-server)), each overridable in `vc-stack/.env` |
 | env | `AUTH_SERVER_ISSUER` | | environment | The properties' authorization URL and issuer URI |
 | env | `AUTH_SERVER_JWKS_URL` | | environment | The properties' JWK set URI |
-| env | `AUTH_SERVER_TOKEN_ENDPOINT` | | environment | Not read by Certify |
-| env | `AUTH_SERVER_PUBLIC_URL` | | environment | Not read by Certify |
-| env | `AUTH_SERVER_WALLET_CLIENT_ID` | | environment | The first of the properties' allowed audiences |
-| mount | `/home/mosip/config/certify-default.properties` | `vc-stack/config/certify-default.properties` | shared | Base settings: database, keystore (type, path, password), cache, status list |
-| mount | `/home/mosip/config/certify-installation.properties` | `deploy/<name>/certify-installation.properties` | installation | The per-instance properties: the Authorization Server keys read from the settings (authorization URL, issuer URI, JWK set URI, and the allowed audiences: the wallet client, the in-network credential endpoints and `<CERTIFY_PUBLIC_BASE_URL>/v1/certify/issuance/credential`), the plugin's ten keys including the switch and the Gateway token, the issuer display, `did-url`, the indexed mappings (the plugin's trace keys `tokenSub` and `tokenClientId` among them). `bootstrap.sh` rewrites its `did-url` line after a fresh keystore |
-| mount | `/home/inji/CERTIFY_PKCS12` | `vc-stack/data/CERTIFY_PKCS12` | shared | The keystore directory; Certify creates `local.p12`, the signing key, on first start (git-ignored; ask 2) |
-| mount | `/home/mosip/config/vp_request_config.json` | `vc-stack/config/vp_request_config.json` | shared | Stock Certify file |
+| env | `CERTIFY_DID` | | environment | The properties' `did-url`, Certify's DID (a credential's issuer, `did.json`'s id): the keystore's `did:key`, which `scripts/deploy.sh` writes to `.env` |
+| env | `CERTIFY_RECORD_URL` | | environment | The properties' `mosip.certify.adapter.record-url` |
+| env | `container_user` | | shared | `mosip` |
+| env | `download_hsm_client` | | shared | `false`; a PKCS#11 deployment changes it (ask 2) |
+| env | `enable_certify_artifactory` | | shared | `false`: configuration from the mounts, nothing downloaded |
+| env | `KEYSTORE_TYPE` | | environment | The keystore type, `PKCS12` or `PKCS11` (ask 2) |
+| env | `KEYSTORE_PASS` | | environment | Secret: the keystore's password (ask 2) |
+| env | `MOSIP_CERTIFY_GATEWAY_ENABLED` | | environment | The plugin's switch over the properties' `true` |
+| env | `MOSIP_CERTIFY_GATEWAY_URL` | | environment | The Gateway's URL over the properties' `http://gateway:8000`; `NO GATEWAY` with the gate off |
+| env | `mosip_certify_domain_url` | | environment | From `CERTIFY_PUBLIC_BASE_URL`: the credential issuer and the host of every status-list URL |
+| env | `SPRING_CONFIG_LOCATION` | | shared | `/home/mosip/config/` |
+| env | `SPRING_CONFIG_NAME` | | shared | `certify` |
+| mount | `/home/mosip/config/certify-default.properties` | `deploy/base/certify-default.properties` | shared | Base settings: database, keystore (path; type and password from the environment), cache, logs |
 | mount | `/home/mosip/config/certify-logback.xml` | `deploy/base/certify-logback.xml` | shared | Certify's logging config, Spring Boot's own and nothing added ([Certify's logs](#certifys-logs)) |
+| mount | `/home/mosip/config/certify-installation.properties` | `deploy/<name>/certify/certify-installation.properties` | installation | The per-instance properties: the Authorization Server keys read from the settings (authorization URL, issuer URI, JWK set URI), the allowed audiences (the in-network credential endpoints and `<CERTIFY_PUBLIC_BASE_URL>/v1/certify/issuance/credential`), the plugin's ten keys including the switch and the Gateway token, the issuer display, `did-url`, the indexed mappings (the plugin's trace keys `tokenSub` and `tokenClientId` among them) |
+| mount | `/home/inji/CERTIFY_PKCS12` | `deploy/<name>/private_key/CERTIFY_PKCS12` | installation | The keystore directory, holding `local.p12`, the signing key, which `scripts/deploy.sh` generates when it is missing (git-ignored; ask 2) |
+| mount | `/home/mosip/config/vp_request_config.json` | `deploy/<name>/certify/vp_request_config.json` | installation | Stock Certify file |
 | mount | `/var/log/certify` | `certify-logs` | installation | The named volume holding the application log and Tomcat's access log ([Certify's logs](#certifys-logs)) |
-| mount | `/home/inji/additional_jars/issuer-data-provider-plugin.jar` | `vc-stack/plugins/issuer-data-provider-plugin.jar` | shared | The plugin jar, a single read-only file ([Plugin jar](#plugin-jar)) |
-| port | `9090:8090` | | shared | Internal: Certify directly, every API |
 
-### `certify-nginx`
+### `nginx`
 
-It serves Certify's public paths and its own `vp_request_config.json`. It is no longer Mimoto's config server or issuer-list host; those are `public-gateway`'s, in Demo.
+Certify's nginx. On `certify-network`, as `certify-nginx` and `issuer`. It serves Certify's public paths and its own `vp_request_config.json`. Traefik routes `TRAEFIK_CERTIFY_RULE`'s host to it on port 80. No host port.
 
 | Kind | Name | Source | Scope | Notes |
 |---|---|---|---|---|
-| mount | `/etc/nginx/conf.d/default.conf` | `vc-stack/certify-nginx.conf` | shared | Routes `/v1/certify/`, `/.well-known/did.json` and `/.well-known/openid-credential-issuer` to Certify, `/contexts/` to `vdr`, and `/vp_request_config.json` to the file below. Its access log records `Authorization` headers (format `authdebug`), which a deployment drops |
-| mount | `/config/server/vp_request_config.json` | `vc-stack/config/vp_request_config.json` | shared | Read-only; Certify's `mosip.certify.vp-request.config-file-url` |
-| port | `9091:80` | | shared | Internal: the ingress carries the public paths ([Ingress the Issuer needs](#ingress-the-issuer-needs)). The Portal calls it in the network, `bootstrap.sh` and `issuer-smoke.sh` on the host. Never public beyond those paths: `/v1/certify/` forwards every Certify API |
+| mount | `/etc/nginx/conf.d/default.conf` | `deploy/base/certify-nginx.conf` | shared | Routes `/v1/certify/`, `/.well-known/did.json` and `/.well-known/openid-credential-issuer` to Certify, `/contexts/` and `/assets/` to `vdr`, and `/vp_request_config.json` to the file below. Its access log records `Authorization` headers (format `authdebug`), which a deployment drops |
+| mount | `/config/server/vp_request_config.json` | `deploy/<name>/certify/vp_request_config.json` | installation | Read-only; Certify's `mosip.certify.vp-request.config-file-url` |
+
+The Portal calls it in the network, as `certify-nginx`; `scripts/deploy.sh` and `scripts/smoke-test-certify.sh` call it through Traefik. Never public beyond the paths of [Ingress the Issuer needs](#ingress-the-issuer-needs): `/v1/certify/` forwards every Certify API.
+
+### `template-sync`
+
+Runs `certify-template-sync --apply` once at every start, after `database` is healthy and before Certify, then exits (`restart: "no"`). It writes one `credential_config` row per file of the installation's `certify/credentials/`, inserting or updating, with `${VDR_BASE_URL}`, `${CDN_BASE_URL}` and `${CERTIFY_DID}` filled in and every `http://vdr.localhost` or `http://cdn.localhost` address rewritten to `VDR_BASE_URL`. Compose passes it no `CERTIFY_DID`, so it reads the `did:key` from the keystore mount (`compose.mimoto.yaml` passes `CERTIFY_DID` to it for the local Mimoto overlay).
+
+| Kind | Name | Source | Scope | Notes |
+|---|---|---|---|---|
+| env | `POSTGRES_HOST` | | shared | `database` |
+| env | `POSTGRES_PORT` | | shared | `5432` |
+| env | `POSTGRES_USER` | | environment | The superuser |
+| env | `POSTGRES_PASSWORD` | | environment | Secret, test-only |
+| env | `POSTGRES_DB` | | shared | `inji_certify` |
+| env | `VDR_BASE_URL` | | environment | The host of every context and asset URL it writes |
+| mount | `/app/config/credentials` | `deploy/<name>/certify/credentials` | installation | Read-only; one credential configuration per file |
+| mount | `/app/keys/CERTIFY_PKCS12` | `deploy/<name>/private_key/CERTIFY_PKCS12` | installation | Read-only; the keystore it reads the `did:key` from |
+| env | `CERTIFY_DID` | | environment | `compose.mimoto.yaml` only: the `did:key` it writes into `did_url`, instead of reading the keystore |
 
 ### `vdr`
 
-No host port; reached through `certify-nginx`'s `/contexts/` (and, on transcript-demo, `public-gateway`'s).
+On `trust-network`, as `vdr`. Traefik routes `TRAEFIK_VDR_RULE`'s host to it on port 80. No host port.
 
 | Kind | Name | Source | Scope | Notes |
 |---|---|---|---|---|
-| mount | `/usr/share/nginx/html/contexts` | `src/vc-lab/contexts` | shared | Read-only; every installation's JSON-LD contexts, served under `/contexts/` |
+| mount | `/etc/nginx/conf.d/default.conf` | `deploy/base/vdr-nginx.conf` | shared | Read-only; serves `/contexts/`, `/templates/`, `/assets/` and `/base-assets/` |
+| mount | `/usr/share/nginx/html/contexts` | `deploy/<name>/vdr/contexts` | installation | Read-only; the installation's JSON-LD contexts, served under `/contexts/` |
+| mount | `/usr/share/nginx/html/templates` | `deploy/<name>/vdr/templates` | installation | Read-only; the print templates, served under `/templates/` |
+| mount | `/usr/share/nginx/html/assets` | `deploy/<name>/vdr/assets` | installation | Read-only; the installation's brand assets |
+| mount | `/usr/share/nginx/html/base-assets` | `deploy/base/vdr/assets` | shared | Read-only; the shared brand assets |
+| mount | `/usr/share/nginx/html/templates/mimoto-issuers-config.json` | `deploy/<name>/vcga/issuers.json` | installation | `compose.mimoto.yaml` only, read-only: Mimoto's issuer list, fetched from the VDR |
+| mount | `/usr/share/nginx/html/templates/mimoto-trusted-verifiers.json` | `deploy/base/vcga/trusted-verifiers.json` | shared | `compose.mimoto.yaml` only, read-only: Mimoto's trusted verifiers |
+| mount | `/usr/share/nginx/html/templates/mosip-cbeff.xsd` | `deploy/base/mosip-cbeff.xsd` | shared | `compose.mimoto.yaml` only, read-only: the CBEFF schema Mimoto fetches |
+
+### `vcga`
+
+On `trust-network`, as `vcga`. Traefik routes `TRAEFIK_VCGA_RULE`'s host to it on port 80; Inji Web's nginx proxies `/v1/mimoto/` and `/vcga/` to it. No host port.
+
+| Kind | Name | Source | Scope | Notes |
+|---|---|---|---|---|
+| mount | `/etc/nginx/conf.d/default.conf` | `deploy/base/vcga-nginx.conf` | shared | Read-only; serves the issuer list, the trusted verifiers and the trusted VCGAs |
+| mount | `/usr/share/nginx/html/vcga` | `deploy/<name>/vcga` | installation | Read-only; the installation's `issuers.json` |
+| mount | `/usr/share/nginx/html/base-vcga` | `deploy/base/vcga` | shared | Read-only; `trusted-verifiers.json`, `trusted-vcgas.json`, `issuers-mobile.json` |
 
 ### Cache and scaling
 
-One pod per Certify instance, because two things live in the pod. The cache: with `spring.cache.type=simple`, as committed in `certify-default.properties`, Certify keeps issuance state in the pod's memory, not shared between pods. The keystore: with PKCS12, Certify reads `local.p12` from its keystore mount (`/home/inji/CERTIFY_PKCS12`, from `vc-stack/data/CERTIFY_PKCS12`) and creates it when it is missing, so a pod with its own empty mount signs with a different key and `did:key`. If infra scales Certify, both move out of the pod: the cache to Redis (`spring.cache.type=redis` and the `spring.data.redis.*` keys of the same file, today placeholders; Compose runs no Redis), and the keystore to one file every pod of the instance mounts, or to an HSM through PKCS#11 (ask 2). The Gateway keeps no state in memory.
+One pod per Certify instance, because two things live in the pod. The cache: with `spring.cache.type=simple`, as committed in `certify-default.properties`, Certify keeps issuance state in the pod's memory, not shared between pods. The keystore: with PKCS12, Certify reads `local.p12` from its keystore mount (`/home/inji/CERTIFY_PKCS12`, from `deploy/<name>/private_key/CERTIFY_PKCS12`), so a pod with its own keystore signs with a different key and `did:key`. If infra scales Certify, both move out of the pod: the cache to Redis (`spring.cache.type=redis` and the `spring.data.redis.*` keys of the same file, today placeholders; Compose runs no Redis), and the keystore to one file every pod of the instance mounts, or to an HSM through PKCS#11 (ask 2). The Gateway keeps no state in memory.
 
-A second Certify instance (another token issuer or data-provider plugin) is a second `certify` and `certify-nginx` pair with its own properties file; this chain runs one instance per installation.
+A second Certify instance (another token issuer or data-provider plugin) is a second `certify` and `nginx` pair with its own properties file; this chain runs one instance per installation.
 
 ### Status-list job
 
@@ -243,23 +292,23 @@ Every committed value below is a local or CI fixture; a deployment replaces each
 
 | Fixture | Where it is read | Committed value |
 |---|---|---|
-| Postgres superuser password | `database` (`POSTGRES_PASSWORD`), Certify (`spring.datasource.password` in `certify-default.properties`) | `postgres` |
+| Postgres superuser password | `database` and `template-sync` (`POSTGRES_PASSWORD`, from `.env`), Certify (`spring.datasource.password` in `certify-default.properties`), Verify (`DATABASE_PASSWORD` in `compose.verify.yaml`) | `postgres` |
 | The Portal's database role's password | `database` and `demo-app` (`CERTIFY_DB_PASSWORD`, from `.env`) | `certify_reader_local` in `.env.example` |
-| Certify's keystore password | Certify, `mosip.kernel.keymanager.hsm.keystore-pass` in `certify-default.properties`, for the keystore in `vc-stack/data/CERTIFY_PKCS12/` (ask 2) | `local` |
+| Certify's keystore password | Certify, `mosip.kernel.keymanager.hsm.keystore-pass` in `certify-default.properties`, from `KEYSTORE_PASS` in `.env`, for the keystore in `deploy/<name>/private_key/CERTIFY_PKCS12/` (ask 2) | `local` |
 | Certify's Redis password | Certify, `spring.data.redis.password` in `certify-default.properties`, read only if the deployment scales Certify with Redis (`spring.cache.type=redis`); the committed `spring.cache.type=simple` never connects, and Compose runs no Redis | `redis` |
-| The `credential_config` seed | `installations/<name>/certify_seed.sql`: its context URLs are the local `http://host.docker.internal:9098/contexts/<type>/v1.json` and its issuer id a `did:key` that `bootstrap.sh` refreshes ([URLs](#urls-in-credentials-or-fetched-by-verifiers)) | Local URLs |
-| The mock VDR | `vdr`, the static contexts, until Jo's VDR | `vc-lab/contexts/` |
-| Development modes | `certify-nginx`'s `Authorization` logging | On |
+| The credential configurations | `deploy/<name>/certify/credentials/*.json`, through `template-sync`: their context and asset URLs are the local `http://vdr.localhost/...`, which template-sync rewrites to `VDR_BASE_URL`, and their `did_url` is `${CERTIFY_DID}` ([URLs](#urls-in-credentials-or-fetched-by-verifiers)) | Local URLs |
+| The mock VDR | `vdr`, the static contexts in `deploy/<name>/vdr/`, until Jo's VDR | `deploy/<name>/vdr/contexts/` |
+| Development modes | Certify's nginx's `Authorization` logging | On |
 
 ## Gateway
 
-**Deploy:** `vc-stack/gateway/` (`vc-stack/gateway/compose.yaml`; the full stack and `vc-stack/issuer-dev.yaml` both include it beside the Issuer).
+**Deploy:** `compose.mock.yaml` (`gateway`). It runs only with the Compose profile `portal-gateway`, which the Portal shares.
 
-The Gateway is the optional Approval gate: with the gate on, Certify's Data-provider plugin asks its `POST /evaluations` before it fetches a record (`contracts.md` section 2a). It is its own folder so a stack without it leaves the folder out. Every service it depends on is in the folder, so it runs alone.
+The Gateway is the optional Approval gate: with the gate on, Certify's Data-provider plugin asks its `POST /evaluations` before it fetches a record (`contracts.md` section 2a). It is its own service under a profile, so a stack without it leaves the profile off. It is on `mock-network`.
 
 **Needs from the other deployments:**
 
-- **The Adapter**: `GATEWAY_ELIGIBILITY_URL`, the whole URL of the student's eligibility with `{sub}` where the Gateway puts the request's `sub`, set per environment in `vc-stack/.env`: infra's Adapter once it serves eligibility, which it does not yet. The installation's `gateway.env` defaults it to the Mock Adapter's, `http://adapter:8000/student/{sub}/eligibility`. A URL that is not `http(s)` or holds no `{sub}` stops the Gateway at startup; with no Adapter answer, the Gateway answers `502 gateway_error`.
+- **The Adapter**: `GATEWAY_ELIGIBILITY_URL`, the whole URL of the student's eligibility with `{sub}` where the Gateway puts the request's `sub`, set per environment in `.env`: infra's Adapter once it serves eligibility, which it does not yet. The installation's `gateway.env` defaults it to the Mock Adapter's, `http://adapter:8000/student/{sub}/eligibility`, on `mock-network`. A URL that is not `http(s)` or holds no `{sub}` stops the Gateway at startup; with no Adapter answer, the Gateway answers `502 gateway_error`.
 - **The Gateway token** is shared with the Issuer: `GATEWAY_AUTH_TOKEN` equals the plugin's `mosip.certify.gateway.auth-token`, which Certify holds. Nothing else holds it.
 - **The Authorization Server and URLs**: neither.
 
@@ -267,26 +316,29 @@ The Gateway is the optional Approval gate: with the gate on, Certify's Data-prov
 
 | Compose service | Component | Image | Deployed |
 |---|---|---|---|
-| `gateway` | The Gateway (checklist runner) | built from `src/gateway/Dockerfile` | yes |
+| `gateway` | The Gateway (checklist runner) | `ghcr.io/mosip-asia/ait-vc:${IMAGE_TAG}`, built from `docker/Dockerfile.ait-vc` | yes |
 
 ### Compose variables
 
-Compose substitutes these from `vc-stack/.env`, in the Compose file and in the installation's `gateway.env`.
+Compose substitutes these from `.env`, in the Compose file and in the installation's `gateway.env`.
 
 | Variable | Used by | Local default | A deployment sets |
 |---|---|---|---|
-| `INSTALLATION` | the `gateway.env` path | none, required | `ait` or `hackathon` |
-| `GATEWAY_ELIGIBILITY_URL` | `gateway`, through `gateway.env` | `http://adapter:8000/student/{sub}/eligibility`, the Mock Adapter | infra's Adapter's eligibility URL, once it serves one |
+| `COMPOSE_PROJECT_NAME` | `compose.mock.yaml`'s project and network names | `vc-stack` | the project its files share |
+| `INSTALLATION` | the `gateway.env` path | `ait` | `ait` or `hackathon` |
+| `IMAGE_TAG` | `gateway`'s image | `latest` | the release tag |
+| `GATEWAY_ELIGIBILITY_URL` | `gateway`, through `gateway.env` | not in `.env.example`: `gateway.env`'s `http://adapter:8000/student/{sub}/eligibility`, the Mock Adapter | infra's Adapter's eligibility URL, once it serves one |
+| `TRAEFIK_GATEWAY_RULE` | `gateway`'s Traefik router | ``Host(`gateway.localhost`)`` | the Gateway's host, if it has one |
 
 ### `gateway`
 
-No host port; reached as `http://gateway:8000`. Its startup touches nothing external.
+Runs `uvicorn gateway.main:from_env --factory` on port 8000, with `host.docker.internal` and some `*.localhost` names mapped to the host. No host port; reached as `http://gateway:8000` on `mock-network`, and through Traefik as `TRAEFIK_GATEWAY_RULE`'s host. Its startup touches nothing external.
 
 | Kind | Name | Source | Scope | Notes |
 |---|---|---|---|---|
 | env_file | `deploy/<name>/gateway.env` | | installation | The Gateway's three settings below |
 | env | `GATEWAY_ENABLED_SCOPES` | | installation | Space-separated scopes the Gateway serves |
-| env | `GATEWAY_ELIGIBILITY_URL` | | environment | The Mock Adapter's `http://adapter:8000/student/{sub}/eligibility` unless `vc-stack/.env` sets it; infra's Adapter's when the Mock Adapter is dropped (`contracts.md` section 2b) |
+| env | `GATEWAY_ELIGIBILITY_URL` | | environment | The Mock Adapter's `http://adapter:8000/student/{sub}/eligibility` unless `.env` sets it; infra's Adapter's when the Mock Adapter is dropped (`contracts.md` section 2b) |
 | env | `GATEWAY_AUTH_TOKEN` | | installation | Secret: equals the plugin's `mosip.certify.gateway.auth-token` |
 
 ### Fixtures to replace
@@ -297,57 +349,51 @@ No host port; reached as `http://gateway:8000`. Its startup touches nothing exte
 
 ## Verify
 
-**Deploy:** `vc-stack/verify/` (`vc-stack/verify/compose.yaml`).
+**Deploy:** `compose.verify.yaml` (`verify-ui`, `verify`), with `compose.database.yaml`, whose `database` holds Verify's database.
 
-Inji Verify: the verifier service, the Verify UI and the service's own Postgres. Every service it depends on is in the folder, so it runs alone.
+Inji Verify: the verifier service and the Verify UI, on `verifier-network`. Its database, `inji_verify`, is on the Issuer's Postgres ([`database`](#database)), and `verify` waits for `database` to be healthy, so Verify runs with `compose.database.yaml`.
 
 **Needs from the other deployments:**
 
-- **URLs**: the service fetches what a credential names, the JSON-LD contexts (`<CERTIFY_PUBLIC_BASE_URL>/contexts/`) and the status list (`<CERTIFY_PUBLIC_BASE_URL>/v1/certify/credentials/status-list/`), so it must reach the Issuer's ingress hostname. Locally it resolves `host.docker.internal` to the host, where `public-gateway` publishes `9098`.
+- **The database**: `database` on `verifier-network`, the Issuer's Postgres, with `inji_verify` created by `deploy/base/verify_init.sql`.
+- **URLs**: the service fetches what a credential names, the JSON-LD contexts (`<VDR_BASE_URL>/contexts/`) and the status list (`<CERTIFY_PUBLIC_BASE_URL>/v1/certify/credentials/status-list/`), so it must reach both hostnames. Locally it resolves `host.docker.internal` and the `*.localhost` names to the host, where Traefik answers them.
 - **The Authorization Server and the Gateway token**: neither.
 
 ### Services
 
 | Compose service | Component | Image | Deployed |
 |---|---|---|---|
-| `verify-database` | Postgres: Verify's database | `postgres:15` | yes |
-| `verify-service` | Verifier service (Inji Verify) | `injistack/inji-verify-service:0.17.0` | yes |
-| `verify-ui` | Verify UI (Inji Verify) | `injistack/inji-verify-ui:0.17.0` | yes |
+| `verify-ui` | Verify UI (Inji Verify, AIT-themed) | `ghcr.io/mosip-asia/ait-verify-ui:${IMAGE_TAG}`, built from `src/verifier/Dockerfile` | yes |
+| `verify` | Verifier service (Inji Verify) | `injistack/inji-verify-service:0.17.0` | yes |
 
 ### Compose variables
 
 | Variable | Used by | Local default | A deployment sets |
 |---|---|---|---|
-| `INJI_VERIFY_PUBLIC_BASE_URL` | `verify-service` | `http://localhost:9095` | the verifier service's URL |
-| `INJI_VERIFY_DID_URI` | `verify-service`, `verify-ui` | `did:web:localhost%3A9095:v1:verify` | the verifier's DID |
-| `INJI_VERIFY_DID_PUBLIC_KEY_URI` | `verify-service` | `did:web:localhost%3A9095:v1:verify#key-0` | the verifier's key id |
-| `INJI_VERIFY_REDIRECT_URI` | `verify-service` | `http://localhost:4007` | the Verify UI's public URL |
+| `COMPOSE_PROJECT_NAME` | `compose.verify.yaml`'s network names | `vc-stack` | the project its files share |
+| `IMAGE_TAG` | `verify-ui`'s image | `latest` | the release tag |
+| `VERIFIER_TITLE` | `verify-ui` | `AIT Credential Verifier` | the UI's title |
+| `INJI_VERIFY_PUBLIC_BASE_URL` | `verify` | `http://verifier.localhost` | the verifier service's URL |
+| `INJI_VERIFY_DID_URI` | `verify`, `verify-ui` | `did:web:localhost%3A9095:v1:verify` | the verifier's DID |
+| `INJI_VERIFY_DID_PUBLIC_KEY_URI` | `verify` | `did:web:localhost%3A9095:v1:verify#key-0` | the verifier's key id |
+| `INJI_VERIFY_REDIRECT_URI` | `verify` | `http://verifier.localhost` | the Verify UI's public URL |
+| `TRAEFIK_VERIFY_RULE` | `verify-ui`'s Traefik router | ``Host(`verifier.localhost`)`` | the Verify UI's host |
 
 `INJI_VERIFY_URL` (the Verify UI's public URL) is Demo's, for the Portal's links.
 
-### `verify-database`
+### `verify`
 
-No host port.
-
-| Kind | Name | Source | Scope | Notes |
-|---|---|---|---|---|
-| env | `POSTGRES_USER` | | shared | `postgres` |
-| env | `POSTGRES_PASSWORD` | | shared | Secret, committed test-only ([Fixtures to replace](#fixtures-to-replace-1)) |
-| mount | `/docker-entrypoint-initdb.d/verify_init.sql` | `vc-stack/verify_init.sql` | shared | Verify's database; runs on an empty data directory only |
-
-### `verify-service`
-
-Runs as `root` with `host.docker.internal` mapped to the host (it fetches the local context URLs).
+Runs as `root` with `host.docker.internal` and the `*.localhost` names mapped to the host (it fetches the context and status-list URLs). On `verifier-network`, as `verify` and `verify-service`. No host port.
 
 | Kind | Name | Source | Scope | Notes |
 |---|---|---|---|---|
 | env | `active_profile_env` | | shared | `default` |
-| env | `DATABASE_HOST` | | shared | `verify-database` |
+| env | `DATABASE_HOST` | | shared | `database` |
 | env | `DATABASE_PORT` | | shared | `5432` |
 | env | `DATABASE_NAME` | | shared | `inji_verify` |
 | env | `DATABASE_SCHEMA` | | shared | `verify` |
 | env | `DATABASE_USERNAME` | | shared | `postgres` |
-| env | `DATABASE_PASSWORD` | | shared | Secret, committed test-only |
+| env | `DATABASE_PASSWORD` | | shared | Secret, committed test-only; must equal the `database` container's `POSTGRES_PASSWORD` |
 | env | `INJI_VP_REQUEST_LONG_POLLING_TIMEOUT` | | shared | `55000` |
 | env | `INJI_VP_SUBMISSION_BASE_URL` | | environment | `<INJI_VERIFY_PUBLIC_BASE_URL>/v1/verify` |
 | env | `INJI_DID_VERIFY_URI` | | environment | From `INJI_VERIFY_DID_URI` |
@@ -355,13 +401,15 @@ Runs as `root` with `host.docker.internal` mapped to the host (it fetches the lo
 | env | `INJI_KEYSTORE_FILE_PASS` | | shared | Secret, committed test-only |
 | env | `INJI_VERIFY_REDIRECT_URI` | | environment | The Verify UI's URL |
 | env | `INJI_VERIFY_CLAIMS_WITH_META_DATA` | | shared | Stock list |
-| port | `9095:8080` | | shared | Internal |
 
 ### `verify-ui`
 
+On `verifier-network`, as `verify-ui` and `verifier`. Traefik routes `TRAEFIK_VERIFY_RULE`'s host to it on port 8000. No host port.
+
 | Kind | Name | Source | Scope | Notes |
 |---|---|---|---|---|
-| env | `DEFAULT_TITLE` | | shared | `Inji Verify` |
+| env | `DEFAULT_TITLE` | | environment | From `VERIFIER_TITLE` |
+| env | `DEFAULT_THEME` | | shared | `ait_theme` |
 | env | `DEFAULT_LANG` | | shared | `en` |
 | env | `INTERNET_CONNECTIVITY_CHECK_ENDPOINT` | | shared | `https://dns.google/` |
 | env | `INTERNET_CONNECTIVITY_CHECK_TIMEOUT` | | shared | `10000` |
@@ -371,41 +419,42 @@ Runs as `root` with `host.docker.internal` mapped to the host (it fetches the lo
 | env | `CLIENT_ID` | | shared | `inji-verify-ui` |
 | env | `CLIENT_ID_DID` | | environment | From `INJI_VERIFY_DID_URI` |
 | env | `DISPLAY_TIMEOUT` | | shared | `120000` |
-| env | `VERIFY_SERVICE_API_URL` | | shared | `/v1/verify`, which the UI's nginx proxies to `verify-service` |
-| mount | `/usr/share/nginx/html/assets/config.json` | `vc-stack/config/verify-config.json` | shared | The claim types the UI offers to request; lists the transcript, no hackathon type |
-| port | `4007:8000` | | shared | Public: the Verify UI |
+| env | `VERIFY_SERVICE_API_URL` | | shared | `/v1/verify`, which the UI's nginx proxies to the verifier service |
+| mount | `/usr/share/nginx/html/assets/config.json` | `deploy/base/verify-config.json` | shared | Read-only; the claim types the UI offers to request, both installations' |
 
 ### Fixtures to replace
 
 | Fixture | Where it is read | Committed value |
 |---|---|---|
-| Postgres superuser password | `verify-database` (`POSTGRES_PASSWORD`), `verify-service` (`DATABASE_PASSWORD`) | `postgres` |
-| Verify's keystore password | `verify-service`, `INJI_KEYSTORE_FILE_PASS` | `mosip` |
-| The `INJI_VERIFY_*` defaults | The Compose variables above | `localhost` URLs and a `did:web` on `localhost:9095` |
+| Postgres superuser password | `verify` (`DATABASE_PASSWORD`), the Issuer's `database` ([Fixtures to replace](#fixtures-to-replace)) | `postgres` |
+| Verify's keystore password | `verify`, `INJI_KEYSTORE_FILE_PASS` | `mosip` |
+| The `INJI_VERIFY_*` defaults | The Compose variables above | `verifier.localhost` URLs and a `did:web` on `localhost:9095` |
 
 ## Mock Adapter
 
-**Deploy:** `vc-stack/mock-adapter/` (`vc-stack/mock-adapter/compose.yaml`).
+**Deploy:** `compose.mock.yaml` (`adapter`).
 
-The mock Adapter serves records to Certify's Data-provider plugin and eligibility attributes to the Gateway (`contracts.md` section 2b), read-only, from the installation's CSV. It is its own folder because issuer-dev needs it until infra's Adapter serves both the record and the eligibility; it serves no eligibility yet. Dropping it means removing the folder from `issuer-dev.yaml` and pointing `CERTIFY_RECORD_URL` and `GATEWAY_ELIGIBILITY_URL` at infra's Adapter.
+The mock Adapter serves records to Certify's Data-provider plugin and eligibility attributes to the Gateway (`contracts.md` section 2b), read-only, from the installation's CSV. It is in `compose.mock.yaml`, so a stack without that file runs no mock Adapter, and `CERTIFY_RECORD_URL` and `GATEWAY_ELIGIBILITY_URL` name infra's Adapter instead. Infra's Adapter serves no eligibility yet.
 
-**Needs from the other deployments:** nothing. Certify's plugin in the Issuer and the Gateway are its only callers, as `http://adapter:8000` on the shared Docker network, and the Adapter holds no token and no Authorization Server setting.
+**Needs from the other deployments:** nothing. Certify's plugin in the Issuer and the Gateway are its only callers: the Gateway as `http://adapter:8000` on `mock-network`, Certify through Traefik as `adapter.localhost` (`.env.example`'s `CERTIFY_RECORD_URL`). The Adapter holds no token and no Authorization Server setting.
 
 ### Services
 
 | Compose service | Component | Image | Deployed |
 |---|---|---|---|
-| `adapter` | The mock data adapter | built from `src/adapter/Dockerfile` | yes, until infra's Adapter serves credential data |
+| `adapter` | The mock data adapter | built from `mock/adapter/Dockerfile` | yes, until infra's Adapter serves credential data |
 
 ### Compose variables
 
 | Variable | Used by | Local default | A deployment sets |
 |---|---|---|---|
-| `INSTALLATION` | the per-installation mount | none, required | `ait` or `hackathon` |
+| `COMPOSE_PROJECT_NAME` | `compose.mock.yaml`'s project and network names | `vc-stack` | the project its files share |
+| `INSTALLATION` | the per-installation mount | `ait` | `ait` or `hackathon` |
+| `TRAEFIK_ADAPTER_RULE` | `adapter`'s Traefik router | ``Host(`adapter.localhost`)`` | the Adapter's host, if Certify reaches it through Traefik |
 
 ### `adapter`
 
-No host port; reached as `http://adapter:8000`.
+On `mock-network`, reached as `http://adapter:8000`; Traefik routes `TRAEFIK_ADAPTER_RULE`'s host to it on port 8000. No host port.
 
 | Kind | Name | Source | Scope | Notes |
 |---|---|---|---|---|
@@ -416,70 +465,133 @@ No host port; reached as `http://adapter:8000`.
 
 | Fixture | Where it is read | Committed value |
 |---|---|---|
-| The CSV, its whole content | `installations/<name>/adapter/student_identity_data.csv` | `ait`: generated from `src/portal/fixtures/students.json` (committed), one row per degree; `hackathon`: the committed roster, edited by hand |
+| The CSV, its whole content | `deploy/<name>/adapter/student_identity_data.csv` | `ait`: generated by `src/tools/generate_csv.py` from `tests/fixtures/students.json` (committed), one row per degree; `hackathon`: the committed roster, edited by hand |
 
 The Mock Adapter itself is the fixture: the real Adapter (`contracts.md` section 2b) replaces it by changing `CERTIFY_RECORD_URL` and `GATEWAY_ELIGIBILITY_URL`.
 
 ## Demo
 
-**Deploy:** `vc-stack/demo/` (`vc-stack/demo/compose.yaml`).
+**Deploy:** `compose.mock.yaml` (`keycloak`, `demo-app`), `compose.web-wallet.yaml` (`web-wallet`), `compose.traefik.yaml` (`traefik`; `compose.traefik-tls.yaml` adds HTTPS), `compose.yaml` (`vc-lab`, `renderer`), and `compose.mimoto.yaml` (`mimoto`, `mimoto-db`; local only).
 
-Everything the demo needs besides the Issuer, Verify and the Adapter: the stand-in Keycloak and its nginx, the Portal, Mimoto, Inji Web and the public gateway, with Mimoto's own Postgres. Mimoto, Inji Web and the Keycloak containers are the local test harness; the Portal and the public gateway are what transcript-demo shows. It needs the Issuer, so it does not run alone.
+Everything besides the Issuer, Verify, the Gateway and the Adapter: the stand-in Keycloak, the Portal, Inji Web, Traefik, VC Lab and its renderer, and Mimoto with its own Postgres. Traefik is the ingress of every deployment. The Portal runs only with the profile `portal-gateway`. `compose.mimoto.yaml` is never used by CD or any deployment: `scripts/mimoto-up.sh` adds it for its own commands. The Portal needs the Issuer, so it does not run alone.
 
 **Needs from the other deployments:**
 
-- **The Issuer's services**, by name on the shared Docker network: `certify-nginx` (the Portal's issuer-metadata, status-list, revoke and restore calls and its student side's ledger search; Mimoto's metadata fetch; `public-gateway`'s `/.well-known/` route), `database` (the Portal's staff pages read Certify's ledger table as `certify_reader`, [The Portal's database role](#the-portals-database-role)), `certify` (`public-gateway`'s `/v1/certify/` route), `vdr` (`/contexts/`) and, from Verify, `verify-service` (`/v1/verify/`). `public-gateway` starts only after those exist.
-- **The Authorization Server**: `authorization-server.env`, the same five settings the Issuer reads, so Demo holds the same values (the stand-in's by default).
-- **URLs**: `CERTIFY_PUBLIC_BASE_URL`, read by the issuer-list render, and `INJI_VERIFY_URL`, the Verify UI's public URL, for the Portal's links.
+- **The Issuer's services**, by name on `certify-network`, which `demo-app` joins: `certify-nginx` (the Portal's issuer-metadata, status-list, revoke and restore calls and its student side's ledger search) and `database` (the Portal's staff pages read Certify's ledger table as `certify_reader`, [The Portal's database role](#the-portals-database-role)). Traefik joins every network (`certify-network`, `trust-network`, `verifier-network`, `wallet-network`, `mock-network` and the default) and reaches every service with a router. Inji Web reaches `vcga` on `trust-network`. Mimoto reaches Certify, Keycloak and the VDR through Traefik, by their `*.localhost` names.
+- **The Authorization Server**: `authorization-server.env`, read by `demo-app` ([Authorization Server](#authorization-server)).
+- **URLs**: `CERTIFY_PUBLIC_BASE_URL`, read by the issuer-list render, `INJI_VERIFY_URL`, the Verify UI's public URL, and `INJI_WEB_URL`, for the Portal's links.
 - **The Gateway token**: not needed.
 
 ### Services
 
 | Compose service | Component | Image | Deployed |
 |---|---|---|---|
-| `demo-database` | Postgres: Mimoto's database | `postgres:15` | no: local test harness |
-| `mimoto-service` | Mimoto | `injistack/mimoto:0.21.0` | no: local test harness |
-| `inji-web` | Inji Web | `injistack/inji-web:0.16.0` | no: local test harness |
-| `keycloak-server` | Keycloak, the Authorization Server's stand-in | `quay.io/keycloak/keycloak:24.0` | yes, until the campus server |
-| `keycloak` | Keycloak's nginx | `nginx:stable` | yes, until the campus server |
-| `public-gateway` | Public gateway (nginx), and Mimoto's config server | `nginx:stable` | yes |
-| `demo-app` | The Portal (still named `demo-app` in Compose) | built from `src/portal/Dockerfile` | yes |
+| `keycloak` | Keycloak, the Authorization Server's stand-in (network aliases `keycloak` and `keycloak-server`) | `quay.io/keycloak/keycloak:26.8.1` | yes, until the campus server |
+| `demo-app` | The Portal (still named `demo-app` in Compose) | `ghcr.io/mosip-asia/ait-vc:${IMAGE_TAG}`, built from `docker/Dockerfile.ait-vc` | yes |
+| `web-wallet` | Inji Web | `injistack/inji-web:0.16.0` | yes |
+| `traefik` | Traefik, the ingress | `traefik:v3.7` | yes |
+| `vc-lab` | VC Lab | `ghcr.io/mosip-asia/ait-vc:${IMAGE_TAG}`, built from `docker/Dockerfile.ait-vc` | with `compose.yaml` |
+| `renderer` | VC Lab's renderer | `ghcr.io/mosip-asia/ait-renderer:${IMAGE_TAG}`, built from `docker/Dockerfile.renderer` | with `compose.yaml` |
+| `mimoto-db` | Postgres: Mimoto's database | `postgres:15` | no: local only |
+| `mimoto` | ait-mimoto, the Wallet's printer | `ghcr.io/mosip-asia/ait-mimoto:${IMAGE_TAG}`, built from `docker/Dockerfile.mimoto` | no: local only |
 
 ### Compose variables
 
 | Variable | Used by | Local default | A deployment sets |
 |---|---|---|---|
-| `INSTALLATION` | every per-installation mount and env file; `demo-app` | none, required | `ait` or `hackathon` |
-| `CERTIFY_PUBLIC_BASE_URL` | `demo-app` | `http://certify-nginx` | The Issuer's: the ingress's hostname (ask 1) |
-| `AUTH_SERVER_ISSUER` | `demo-app`, through `authorization-server.env` | the stand-in realm's | the Issuer's value |
-| `AUTH_SERVER_JWKS_URL` | through `authorization-server.env`; not read by Demo | the stand-in realm's | the Issuer's value |
+| `COMPOSE_PROJECT_NAME` | every network and volume name | `vc-stack` | the project its files share |
+| `INSTALLATION` | every per-installation mount, env file and volume name; `demo-app` | `ait` | `ait` or `hackathon` |
+| `IMAGE_TAG` | `demo-app`, `vc-lab`, `renderer` and `mimoto`'s images | `latest` | the release tag |
+| `CERTIFY_PUBLIC_BASE_URL` | `demo-app` | `http://issuer.localhost` | The Issuer's: the ingress's hostname (ask 1) |
+| `AUTH_SERVER_ISSUER` | `demo-app`, through `authorization-server.env` | `.env.example`'s, else the stand-in realm's | the Issuer's value |
+| `AUTH_SERVER_JWKS_URL` | through `authorization-server.env`; not read by Demo | `.env.example`'s, else the stand-in realm's | the Issuer's value |
 | `AUTH_SERVER_TOKEN_ENDPOINT` | `demo-app`, through `authorization-server.env` | the stand-in realm's | the Issuer's value |
 | `AUTH_SERVER_PUBLIC_URL` | `demo-app`, through `authorization-server.env` | the stand-in realm's | the Issuer's value |
-| `AUTH_SERVER_WALLET_CLIENT_ID` | `demo-app`, through `authorization-server.env` | the stand-in realm's | the Issuer's value |
-| `KEYCLOAK_DOCKER_AUTH_SERVER` | `keycloak-server` (`--hostname-url`); the stand-in values of `AUTH_SERVER_ISSUER` and `AUTH_SERVER_TOKEN_ENDPOINT` | `http://keycloak:8080` | the stand-in's issuer base; its tokens carry `iss=<this>/realms/<realm>` |
-| `KEYCLOAK_INTERNAL_BASE_URL` | the stand-in value of `AUTH_SERVER_JWKS_URL` | `http://host.docker.internal:9080` | a URL from which Certify fetches the stand-in realm's keys |
-| `KEYCLOAK_PUBLIC_BASE_URL` | `keycloak-server` (`--hostname-admin-url`), `keycloak`, `mimoto-service`; the stand-in value of `AUTH_SERVER_PUBLIC_URL` | `http://localhost:9080` | the stand-in Keycloak's browser-facing URL |
-| `INJI_WEB_URL` | `mimoto-service`, `inji-web`, `demo-app` | `http://localhost:4004` | test harness only |
-| `INJI_VERIFY_URL` | `demo-app` | `http://localhost:4007` | the Verify UI's public URL |
-| `CERTIFY_DB_PASSWORD` | `demo-app` | `certify_reader_local` (`.env.example`) | the same value the Issuer's `database` gets ([The Portal's database role](#the-portals-database-role)) |
+| `AUTH_SERVER_WALLET_CLIENT_ID` | `demo-app`, through `authorization-server.env` | `wallet-demo` | the Issuer's value |
+| `KEYCLOAK_DOCKER_AUTH_SERVER` | the stand-in values of `AUTH_SERVER_ISSUER` and `AUTH_SERVER_TOKEN_ENDPOINT` | `http://auth.localhost` | the stand-in's issuer base; its tokens carry `iss=<this>/realms/<realm>` |
+| `KEYCLOAK_INTERNAL_BASE_URL` | the stand-in value of `AUTH_SERVER_JWKS_URL` | `http://auth.localhost` | a URL from which the stand-in realm's keys are fetched |
+| `KEYCLOAK_PUBLIC_BASE_URL` | the stand-in value of `AUTH_SERVER_PUBLIC_URL` | `http://auth.localhost` | the stand-in Keycloak's browser-facing URL |
+| `INJI_WEB_URL` | `demo-app`, `web-wallet` | `http://wallet.localhost` | Inji Web's public URL |
+| `INJI_VERIFY_URL` | `demo-app` | `http://verifier.localhost` | the Verify UI's public URL |
+| `CERTIFY_DB_PASSWORD` | `demo-app` | `certify_reader_local` | the same value the Issuer's `database` gets ([The Portal's database role](#the-portals-database-role)) |
+| `TRUSTED_VCGA_URLS` | `web-wallet` | `http://vcga.localhost,https://vcga.dpi.ait.ac.th` | the VCGAs Inji Web trusts |
+| `TRAEFIK_WEB_PORT` | `traefik`'s HTTP host port | `80` | the ingress's HTTP port |
+| `TRAEFIK_WEBSECURE_PORT` | `traefik`'s HTTPS host port, in `compose.traefik-tls.yaml` | `443` | the ingress's HTTPS port |
+| `TRAEFIK_DASHBOARD_PORT` | `traefik`'s dashboard host port | `8088` | a port kept off any public address |
+| `ACME_EMAIL` | `traefik`'s Let's Encrypt account, in `compose.traefik-tls.yaml` | `admin@dpi.ait.ac.th` | the certificate contact |
+| `TRAEFIK_AUTH_RULE` | `keycloak`'s Traefik router | ``Host(`auth.localhost`)`` | the stand-in Keycloak's host |
+| `TRAEFIK_PORTAL_RULE` | `demo-app`'s Traefik router | ``Host(`portal.localhost`)`` | the Portal's host |
+| `TRAEFIK_WALLET_RULE` | `web-wallet`'s Traefik router | ``Host(`wallet.localhost`)`` | Inji Web's host |
+| `TRAEFIK_VCLAB_RULE` | `vc-lab`'s Traefik router | ``Host(`lab.localhost`)`` | VC Lab's host |
+| `TRAEFIK_DASHBOARD_RULE` | the Traefik dashboard's router | ``Host(`traefik.localhost`)`` | the dashboard's host |
 
 ### Authorization Server, as Demo reads it
 
-Demo reads the same file as the Issuer ([Authorization Server](#authorization-server) lists the five settings and their values). `demo-app` uses the issuer and the public URL for the sign-out link and the phone metadata, the token endpoint for the issuer-list render and the smoke's token request (`vc-stack/issue_and_verify.py` runs in this image), and the wallet client for the sign-out link and the render. The stand-in Keycloak serves the realm from `installations/<name>/keycloak-realm.json`; an installation pointed at another server keeps these containers running unused.
+Demo reads the installation's `authorization-server.env` ([Authorization Server](#authorization-server) lists the five settings and their values) as an `env_file` of `demo-app`. `demo-app` uses the issuer and the public URL for the sign-out link and the phone metadata, the token endpoint for the issuer-list render, and the wallet client for the sign-out link and the render. The stand-in Keycloak serves the realm from `deploy/<name>/mock/keycloak-realm.json`; an installation pointed at another server keeps it running unused.
 
-### `demo-database`
+### `keycloak`
 
-No host port.
+Command, as in Compose: `start-dev --import-realm --health-enabled=true --metrics-enabled=true`. Its hostname is fixed by `KC_HOSTNAME`, `http://auth.localhost`, so the stand-in's issuer is `http://auth.localhost/realms/<realm>`; it trusts `X-Forwarded-*` headers from Traefik. `start-dev` is Keycloak's development mode; Keycloak stands in for the campus Authorization Server, and how it runs in production is infra's. On `mock-network`, as `keycloak` and `keycloak-server`. Traefik routes `TRAEFIK_AUTH_RULE`'s host to it on port 8080. No host port.
+
+| Kind | Name | Source | Scope | Notes |
+|---|---|---|---|---|
+| env | `KEYCLOAK_ADMIN` | | shared | Secret, committed test-only |
+| env | `KEYCLOAK_ADMIN_PASSWORD` | | shared | Secret, committed test-only |
+| env | `KC_HOSTNAME` | | shared | `http://auth.localhost` |
+| env | `KC_HOSTNAME_STRICT` | | shared | `false` |
+| env | `KC_PROXY_HEADERS` | | shared | `xforwarded` |
+| env | `KC_HTTP_ENABLED` | | shared | `true` |
+| env | `KC_HTTP_PORT` | | shared | `8080` |
+| mount | `/opt/keycloak/data/import/realm.json` | `deploy/<name>/mock/keycloak-realm.json` | installation | Read-only; imported on start, so a changed realm needs the container recreated. The committed realm is a fixture ([Fixtures to replace](#fixtures-to-replace-4)) |
+
+### `web-wallet`
+
+Inji Web. On `wallet-network` (as `web-wallet`, `wallet` and `inji-web`) and `trust-network`. Traefik routes `TRAEFIK_WALLET_RULE`'s host to it on port 3004. No host port.
+
+| Kind | Name | Source | Scope | Notes |
+|---|---|---|---|---|
+| env | `DEFAULT_LANG` | | shared | `en` |
+| env | `MIMOTO_URL` | | environment | `<INJI_WEB_URL>/v1/mimoto` |
+| env | `TRUSTED_VCGA_URLS` | | environment | The VCGAs it trusts |
+| mount | `/etc/nginx/conf.d/default.conf` | `deploy/base/nginx.conf` | shared | Read-only; serves the UI and proxies `/v1/mimoto/` and `/vcga/` to `vcga` |
+
+### `traefik`
+
+Command, as in `compose.traefik.yaml`: `--api.insecure=true --api.dashboard=true --providers.docker=true --providers.docker.exposedbydefault=false --entrypoints.web.address=:80`. It reads the containers' labels through the Docker socket and routes only services with `traefik.enable=true`. `compose.traefik-tls.yaml` replaces the command: it adds the `websecure` entry point on 443 with Let's Encrypt certificates (HTTP challenge) and redirects 80 to it.
+
+| Kind | Name | Source | Scope | Notes |
+|---|---|---|---|---|
+| mount | `/var/run/docker.sock` | `/var/run/docker.sock` | shared | Read-only; the host's Docker socket |
+| mount | `/etc/traefik/acme` | `traefik-acme` | environment | `compose.traefik-tls.yaml` only: the named volume `${COMPOSE_PROJECT_NAME}_traefik-acme`, holding the certificates |
+| port | `${TRAEFIK_WEB_PORT}:80` | | environment | Public: HTTP, every router |
+| port | `${TRAEFIK_DASHBOARD_PORT}:8080` | | environment | Internal: Traefik's API and dashboard |
+| port | `${TRAEFIK_WEBSECURE_PORT}:443` | | environment | `compose.traefik-tls.yaml` only. Public: HTTPS, every router |
+
+### `vc-lab`
+
+Runs `python src/vc-lab/main.py`. On the default network and `renderer-network`. Traefik routes `TRAEFIK_VCLAB_RULE`'s host to it on port 4200. No host port.
+
+| Kind | Name | Source | Scope | Notes |
+|---|---|---|---|---|
+| env | `RENDERER_URL` | | shared | `http://renderer:8080` |
+
+### `renderer`
+
+VC Lab's own copy of ait-mimoto's print code. It runs whatever template VC Lab sends, so the container is the boundary: only on `renderer-network`, which Compose marks internal and only VC Lab shares, with a read-only filesystem, every capability dropped, `no-new-privileges`, 1 GB of memory and 128 processes at most. No environment, no mounts, no host port.
+
+### `mimoto-db`
+
+Local only (`compose.mimoto.yaml`). No host port.
 
 | Kind | Name | Source | Scope | Notes |
 |---|---|---|---|---|
 | env | `POSTGRES_USER` | | shared | `postgres` |
-| env | `POSTGRES_PASSWORD` | | shared | Secret, committed test-only ([Fixtures to replace](#fixtures-to-replace-3)) |
-| mount | `/docker-entrypoint-initdb.d/mimoto_init.sql` | `vc-stack/mimoto_init.sql` | shared | Mimoto's database (test harness); runs on an empty data directory only |
+| env | `POSTGRES_PASSWORD` | | shared | Secret, committed test-only ([Fixtures to replace](#fixtures-to-replace-4)) |
+| mount | `/docker-entrypoint-initdb.d/mimoto_init.sql` | `deploy/base/mimoto_init.sql` | shared | Read-only; Mimoto's database `inji_mimoto`; runs on an empty data directory only |
 
-### `mimoto-service`
+### `mimoto`
 
-Test harness, not deployed.
+Local only (`compose.mimoto.yaml`): ait-mimoto, Mimoto 0.21 with three changes (`src/mimoto/README.md`). Start it with `scripts/mimoto-up.sh`, which builds it and generates its keystore. It reaches Certify, Keycloak and the VDR through Traefik by their `*.localhost` names, and reads its configuration from the VDR's `/templates/` (`mimoto-bootstrap.properties`). Traefik routes ``Host(`mimoto.localhost`)`` to it on port 8099. No host port. The same file also mounts the installation's `vcga/issuers.json`, `deploy/base/vcga/trusted-verifiers.json` and `deploy/base/mosip-cbeff.xsd` into `vdr`'s templates, and passes `CERTIFY_DID` to `template-sync`.
 
 | Kind | Name | Source | Scope | Notes |
 |---|---|---|---|---|
@@ -487,86 +599,35 @@ Test harness, not deployed.
 | env | `active_profile_env` | | shared | `default` |
 | env | `SPRING_CONFIG_NAME` | | shared | `mimoto` |
 | env | `SPRING_CONFIG_LOCATION` | | shared | `/home/mosip/` |
-| env | `SPRING_CLOUD_BOOTSTRAP_LOCATION` | | shared | The bootstrap properties mount; its config-server URI is `http://public-gateway:8080/` |
-| env | `oidc_p12_password` | | shared | The OIDC keystore's password (harness) |
+| env | `SPRING_CLOUD_BOOTSTRAP_LOCATION` | | shared | `/home/mosip/mimoto-bootstrap.properties`, the mount below; its config-server URI is `http://vdr.localhost/templates/` |
+| env | `oidc_p12_password` | | shared | `local-mimoto`, the local keystore's password |
 | env | `WALLET_BINDING_PARTNER_API_KEY` | | shared | Dummy value |
-| env | `SPRING_DATASOURCE_URL` | | shared | `jdbc:postgresql://demo-database:5432/inji_mimoto` |
+| env | `SPRING_DATASOURCE_URL` | | shared | `jdbc:postgresql://mimoto-db:5432/inji_mimoto` |
 | env | `POSTGRES_USER` | | shared | `postgres` |
 | env | `POSTGRES_PASSWORD` | | shared | The superuser's password |
 | env | `GOOGLE_OAUTH_CLIENT_ID` | | shared | Dummy value |
 | env | `GOOGLE_OAUTH_CLIENT_SECRET` | | shared | Dummy value |
 | env | `SPRING_CLOUD_LOADBALANCER_ENABLED` | | shared | `false` |
 | env | `SPRING_CLOUD_DISCOVERY_ENABLED` | | shared | `false` |
-| env | `KEYCLOAK_EXTERNAL_URL` | | environment | From `KEYCLOAK_PUBLIC_BASE_URL` |
-| env | `MOSIP_INJI_WEB_URL` | | environment | From `INJI_WEB_URL` |
-| env | `MOSIP_SECURITY_ORIGINS` | | environment | From `INJI_WEB_URL` |
-| mount | `/home/mosip/mimoto-default.properties` | `vc-stack/config/mimoto-default.properties` | shared | |
-| mount | `/home/mosip/mimoto-bootstrap.properties` | `vc-stack/config/mimoto-bootstrap.properties` | shared | |
-| mount | `/home/mosip/mimoto-issuers-config.json` | `deploy/<name>/mimoto-issuers-config.json` | installation | Rendered from the installation's template (git-ignored) |
-| mount | `/home/mosip/mimoto-trusted-verifiers.json` | `vc-stack/config/mimoto-trusted-verifiers.json` | shared | |
-| mount | `/home/mosip/certs/oidckeystore.p12` | `vc-stack/certs/oidckeystore.p12` | shared | Generated by `bootstrap.sh` (git-ignored) |
-| port | `9099:8099` | | shared | Internal; not deployed |
-
-### `inji-web`
-
-Test harness, not deployed.
-
-| Kind | Name | Source | Scope | Notes |
-|---|---|---|---|---|
-| env | `DEFAULT_LANG` | | shared | `en` |
-| env | `MIMOTO_URL` | | environment | `<INJI_WEB_URL>/v1/mimoto` |
-| mount | `/home/mosip/mimoto-default.properties` | `vc-stack/config/mimoto-default.properties` | shared | |
-| mount | `/home/mosip/mimoto-issuers-config.json` | `deploy/<name>/mimoto-issuers-config.json` | installation | |
-| mount | `/home/mosip/mimoto-trusted-verifiers.json` | `vc-stack/config/mimoto-trusted-verifiers.json` | shared | |
-| mount | `/etc/nginx/conf.d/default.conf` | `vc-stack/nginx.conf` | shared | |
-| port | `4004:3004` | | shared | Internal; not deployed |
-
-### `keycloak-server`
-
-Command, as in Compose: `start-dev --import-realm --hostname-strict=true --hostname-url=<KEYCLOAK_DOCKER_AUTH_SERVER> --hostname-port=9080 --hostname-admin-url=<KEYCLOAK_PUBLIC_BASE_URL> --proxy=edge --proxy-headers=xforwarded`. The issuer comes from `--hostname-url`, the admin console's URL from `--hostname-admin-url`; Keycloak runs behind its nginx (`--proxy=edge`, trusting its `X-Forwarded-*` headers). `start-dev` is Keycloak's development mode; Keycloak stands in for the campus Authorization Server, and how it runs in production is infra's.
-
-| Kind | Name | Source | Scope | Notes |
-|---|---|---|---|---|
-| env | `KEYCLOAK_ADMIN` | | shared | Secret, committed test-only |
-| env | `KEYCLOAK_ADMIN_PASSWORD` | | shared | Secret, committed test-only |
-| mount | `/opt/keycloak/data/import/realm.json` | `vc-stack/certs/keycloak-realm.json` | shared | Imported on start; a changed realm needs the container recreated. `bootstrap.sh` writes it from `installations/<name>/keycloak-realm.json` with the Mimoto keystore's `wallet-demo` certificate; the committed realm is a fixture ([Fixtures to replace](#fixtures-to-replace-3)) |
-
-### `keycloak`
-
-| Kind | Name | Source | Scope | Notes |
-|---|---|---|---|---|
-| env | `KEYCLOAK_PUBLIC_BASE_URL` | | environment | Substituted into the template by nginx's entrypoint |
-| mount | `/etc/nginx/templates/default.conf.template` | `vc-stack/keycloak-nginx.conf.template` | shared | Proxies Keycloak and rewrites its browser URLs to the public one |
-| port | `9080:8080` | | shared | Public: the Authorization Server |
-
-### `public-gateway`
-
-Two servers. Port 80 is the ingress of transcript-demo: it routes `/contexts/` to `vdr`, `/v1/certify/` to `certify`, `/.well-known/` to `certify-nginx`, `/realms/` to `keycloak`, `/v1/verify/` to `verify-service` and `/v1/mimoto/` to Mimoto, so it is the Issuer's ingress there ([Ingress the Issuer needs](#ingress-the-issuer-needs)). Port 8080 has no host binding and stays in the Docker network: it is Mimoto's Spring config server and file store (`mimoto-bootstrap.properties`), serving `vc-stack/config` and the installation's issuer list.
-
-| Kind | Name | Source | Scope | Notes |
-|---|---|---|---|---|
-| mount | `/etc/nginx/conf.d/default.conf` | `vc-stack/public-gateway-nginx.conf` | shared | Both servers |
-| mount | `/etc/nginx/mobile/public-gateway-mobile.conf` | `vc-stack/config/public-gateway-mobile.conf` | shared | Phone-only locations for the Inji mobile wallet, rendered for an installation that carries the template (`ait`); test harness |
-| mount | `/etc/nginx/mobile/mimoto-issuers-mobile.json` | `vc-stack/config/mimoto-issuers-mobile.json` | shared | The phone's issuer list, rendered with the file above; test harness |
-| mount | `/config/server` | `vc-stack/config` | shared | Read-only; served at `/` on port 8080 to Mimoto: the shared configuration, including `certify-default.properties` with the keystore and database passwords. Never public |
-| mount | `/config/installation/mimoto-issuers-config.json` | `deploy/<name>/mimoto-issuers-config.json` | installation | Read-only; Mimoto's issuer list at `/mimoto-issuers-config.json` on port 8080 (test harness) |
-| port | `9098:80` | | shared | Public: Certify's public base URL and the JSON-LD contexts, for the paths of the [Ingress allowlist](#ingress-allowlist) only |
+| mount | `/home/mosip/mimoto-default.properties` | `deploy/base/mimoto-default.properties` | shared | Read-only |
+| mount | `/home/mosip/mimoto-bootstrap.properties` | `deploy/base/mimoto-bootstrap.properties` | shared | Read-only |
+| mount | `/home/mosip/certs` | `deploy/<name>/mimoto` | installation | The client keystore `scripts/mimoto-up.sh` generates (git-ignored); read-write, since Mimoto's key manager writes its own keys into it |
 
 ### `demo-app`
 
-The Portal. Its image already contains `src/portal/`; the source mounts and uvicorn's `--reload` are for local development, and the `vc-stack/config` and `installations` mounts let `run-demo.sh` render the issuer lists in this container. Nothing it keeps is persistent: the request database is a file inside the container, lost when the container is recreated.
+The Portal. Its image already contains `src/portal/` and its fixtures; the source mounts are for local development. Its request database (SQLite) is on the named volume `portal-db`, named `${COMPOSE_PROJECT_NAME}_portal-db_${INSTALLATION}` like Certify's database, so a redeploy, or a `down` then `up`, keeps pending requests and approvals. `deploy.sh --wipe` (`--profile '*' down -v`) deletes it when `compose.mock.yaml` is in `COMPOSE_FILE`; without `--profile '*'`, `down -v` keeps the volumes of profiled services such as this one.
 
 | Kind | Name | Source | Scope | Notes |
 |---|---|---|---|---|
-| env | `AIT_DEMO_DB` | | shared | Not set: the request database (SQLite) is the Portal's default, `/app/demo_requests.db` inside the container |
+| env | `PORTAL_DB` | | shared | `/var/lib/portal/requests.db`: the request database (SQLite), on the `portal-db` volume. No default: the Portal refuses to start without it, naming it |
 | env | `INJI_WEB_URL` | | environment | Student deep links (test harness) |
 | env | `INJI_VERIFY_URL` | | environment | Links to the Verify UI |
 | env | `CERTIFY_PUBLIC_BASE_URL` | | environment | Read only by the issuer-list render |
 | env | `INSTALLATION` | | installation | Which directory the render writes into |
-| env_file | `deploy/<name>/authorization-server.env` | | installation | The Authorization Server's five settings ([Authorization Server](#authorization-server)), each overridable in `vc-stack/.env` |
+| env_file | `deploy/<name>/authorization-server.env` | | installation | The Authorization Server's five settings ([Authorization Server](#authorization-server)), each overridable in `.env` |
 | env | `AUTH_SERVER_ISSUER` | | environment | The issuer-list render (phone metadata) |
 | env | `AUTH_SERVER_JWKS_URL` | | environment | Not read |
-| env | `AUTH_SERVER_TOKEN_ENDPOINT` | | environment | The issuer-list render, and the smoke's token request (`vc-stack/issue_and_verify.py` runs in this image) |
+| env | `AUTH_SERVER_TOKEN_ENDPOINT` | | environment | The issuer-list render, and the smoke's token request (`src/tools/issue_and_verify.py` runs in this image) |
 | env | `AUTH_SERVER_PUBLIC_URL` | | environment | The sign-out link, and the issuer-list render (phone metadata) |
 | env | `AUTH_SERVER_WALLET_CLIENT_ID` | | environment | The sign-out link, and the issuer-list render |
 | env_file | `deploy/<name>/portal.env` | | installation | The Portal's own settings, the six below; values in [Per-installation settings](#per-installation-settings). None has a default: the Portal refuses to start without one, naming it |
@@ -577,11 +638,11 @@ The Portal. Its image already contains `src/portal/`; the source mounts and uvic
 | env | `CERTIFY_DB_NAME` | | installation | `inji_certify` |
 | env | `CERTIFY_DB_USER` | | installation | `certify_reader`, the role `scripts/deploy.sh` creates |
 | env | `CERTIFY_DB_PASSWORD` | | environment | That role's password, from `.env`, the same value the `database` container gets. Not in `portal.env`. The Portal refuses to start without it, naming it |
-| mount | `/demo/src/portal` | `src/portal` | shared | Development only |
-| mount | `/demo/scripts` | `scripts` | shared | Development only |
-| mount | `/demo/vc-stack/config` | `vc-stack/config` | shared | Render output (phone-only files) |
-| mount | `/demo/deploy` | `deploy` | shared | Render output (`mimoto-issuers-config.json`) |
-| port | `4100:4100` | | shared | Public: the Portal |
+| mount | `/var/lib/portal` | `portal-db` | installation | The named volume holding the request database |
+| mount | `/app/src/portal` | `src/portal` | shared | Development only |
+| mount | `/app/scripts` | `scripts` | shared | Development only |
+| mount | `/app/deploy` | `deploy` | shared | Development only |
+| mount | `/app/tests/fixtures` | `tests/fixtures` | shared | Development only, read-only |
 
 #### The Portal's database role
 
@@ -615,32 +676,32 @@ Every committed value below is test-only; a deployment replaces each one.
 
 | Fixture | Where it is read | Committed value |
 |---|---|---|
-| The `smoke` client | Each realm, `keycloak-realm.json`: a public client with a direct-access grant, used only by `vc-stack/issue_and_verify.py` through `smoke.sh`. Infra disables or removes it where it decides | Present in both realms |
+| The `smoke` client | Each realm, `keycloak-realm.json`: a public client with a direct-access grant, used by `src/tools/issue_and_verify.py` in the checks of `scripts/`. Infra disables or removes it where it decides | Present in both realms |
 | Realm users | `keycloak-realm.json`: one per adapter row, sequential usernames. A deployment imports a realm built from its real roster or students, with per-user passwords or federated sign-in, or points the installation at another Authorization Server ([Authorization Server](#authorization-server)); eSignet is such a change | `inji` for every user |
 | The `wallet-demo` client | Each realm: allows the redirect URI and web origin `*`; a deployment lists its wallets' own | `*` |
-| Keycloak's admin credentials | `keycloak-server`, `KEYCLOAK_ADMIN` and `KEYCLOAK_ADMIN_PASSWORD` | `admin` / `admin` |
-| Postgres superuser password | `demo-database` (`POSTGRES_PASSWORD`), Mimoto | `postgres` |
-| The Portal's client secret | None in this chain: the Portal does not sign in through OpenID Connect (`portal/auth.py` is a persona picker). Its session-cookie key, `AIT_DEMO_SESSION_SECRET`, is read by `portal/auth.py` and not set by Compose, so the committed default applies; a deployment adds it to the Portal's environment | A default in `portal/auth.py` |
-| Mimoto's harness secrets (not deployed) | `mimoto-service`: `oidc_p12_password` (also `OIDC_P12_PASSWORD` in `.env`), `WALLET_BINDING_PARTNER_API_KEY`, `GOOGLE_OAUTH_CLIENT_SECRET` | Dummy values |
-| Development modes | Keycloak's `start-dev`, the Portal's `--reload` and source mounts, `public-gateway`'s config server on port 8080, which serves the configuration directory, passwords included | On |
+| Keycloak's admin credentials | `keycloak`, `KEYCLOAK_ADMIN` and `KEYCLOAK_ADMIN_PASSWORD` | `admin` / `admin` |
+| Postgres superuser password | `mimoto-db` (`POSTGRES_PASSWORD`), `mimoto` (local only) | `postgres` |
+| The Portal's client secret | None in this chain: the Portal does not sign in through OpenID Connect (`src/portal/auth.py` is a persona picker). Its session-cookie key, `AIT_DEMO_SESSION_SECRET`, is read by `src/portal/auth.py` and not set by Compose, so the committed default applies; a deployment adds it to the Portal's environment | A default in `src/portal/auth.py` |
+| Mimoto's local secrets (not deployed) | `mimoto`: `oidc_p12_password`, `WALLET_BINDING_PARTNER_API_KEY`, `GOOGLE_OAUTH_CLIENT_SECRET` | `local-mimoto`, `unused`, `unused` |
+| Development modes | Keycloak's `start-dev`, the Portal's source mounts, Traefik's `--api.insecure=true` dashboard | On |
 
 ## Per-installation settings
 
-The values in `installations/<name>/`, which every deployment above mounts; each directory's `README.md` lists its files.
+The values in `deploy/<name>/`, which every deployment above mounts; each directory's `README.md` lists its files.
 
 | Setting | `ait` | `hackathon` |
 |---|---|---|
-| Stand-in Keycloak realm, the default Authorization Server ([Authorization Server](#authorization-server)) | `inji` | `hackathon` |
-| Scopes | `ait_transcript_vc_ldp` | `developer_passport_vc_ldp`, `achievement_certificate_vc_ldp` |
-| Credential configurations and types | `ait-transcript` (`AitTranscriptCredential`) | `developer-passport` (`DeveloperPassportCredential`), `achievement-certificate` (`AchievementCertificateCredential`) |
-| JSON-LD contexts (`vc-lab/contexts/`) | `transcript/v1.json` | `developer-passport/v1.json`, `achievement/v1.json` |
-| Adapter CSV (`adapter/student_identity_data.csv`) | Generated from `src/portal/fixtures/students.json` (committed), one row per degree | The committed roster, edited by hand, one row per participant |
+| Stand-in Keycloak realm (`mock/keycloak-realm.json`), the default Authorization Server of `authorization-server.env` ([Authorization Server](#authorization-server)) | `ait` | `hackathon` |
+| Scopes | `ait_transcript_vc_ldp`, `ait_student_id_vc_ldp` | `developer_passport_vc_ldp`, `achievement_certificate_vc_ldp` |
+| Credential configurations and types (`certify/credentials/`) | `ait-transcript` (`AitTranscriptCredential`), `ait-student-id` (`StudentIdCredential`, `AitIdCredential`) | `developer-passport` (`DeveloperPassportCredential`), `achievement-certificate` (`AchievementCertificateCredential`) |
+| JSON-LD contexts (`vdr/contexts/`) | `transcript/v1.json`, `student-id/v1.json` | `developer-passport/v1.json`, `achievement/v1.json` |
+| Adapter CSV (`adapter/student_identity_data.csv`) | Generated by `src/tools/generate_csv.py` from `tests/fixtures/students.json` (committed), one row per degree | The committed roster, edited by hand, one row per participant |
 | Enabled Gateway types (`GATEWAY_ENABLED_SCOPES`) | `ait_transcript_vc_ldp` | `developer_passport_vc_ldp achievement_certificate_vc_ldp` |
 | Gateway checks | `no_holds`, `conferred`, `zero_balance` | Developer Passport `on_roster`; Achievement `on_roster`, `winner` |
 | Gateway token (`GATEWAY_AUTH_TOKEN`, equal to the plugin's `mosip.certify.gateway.auth-token`), committed test-only value | `dev-only-ait-gateway-token` | `dev-only-hackathon-gateway-token` |
 | Issuer display | "AIT University Registrar" | "AIT Hackathon" |
 | Wallet client; test-only client | `wallet-demo`; `smoke` | `wallet-demo`; `smoke` |
-| Mimoto issuer template (local only) | `mimoto-issuers-config.json.template` (issuer id `AITUniversity`) and `public-gateway-mobile.conf.template` | `mimoto-issuers-config.json.template` (issuer id `AITHackathon`) |
+| Issuer list (`vcga/issuers.json`) | issuer id `AITUniversity`; also `public-gateway-mobile.conf.template` | issuer id `AITHackathon` |
 | Test fixtures | `smoke.json` | `smoke.json` |
 | The Portal's time zone (`portal.env`, `PORTAL_TIME_ZONE`) | `Asia/Bangkok` | `Asia/Bangkok` |
 | The Portal's Certify URLs (`portal.env`, `CERTIFY_BASE_URL`, `CERTIFY_DID_URL`) | `http://certify-nginx/v1/certify`, `http://certify-nginx/.well-known/did.json` | the same |
@@ -652,54 +713,62 @@ Each needs a stable public hostname from the first real issuance (ask 1). Dev an
 
 | URL | Set by | Local value | Why it must be stable |
 |---|---|---|---|
-| JSON-LD context, one per credential type | The template's `@context` and the row's `context` column in `installations/<name>/certify_seed.sql` | `http://host.docker.internal:9098/contexts/<type>/v1.json`, through `public-gateway` to `vdr` | Embedded in every credential; fetched by every verifier |
-| Status-list URL | Certify, from `mosip_certify_domain_url` (`CERTIFY_PUBLIC_BASE_URL`) | `http://certify-nginx/v1/certify/credentials/status-list/<id>` | Embedded in every credential (`credentialStatus.statusListCredential`); fetched by every verifier for revocation |
-| Issuer identifier | `CERTIFY_DID` in `vc-stack/.env` (the properties' `did-url`) and every `credential_config` row, written by `bootstrap.sh --did-refresh` from the live keystore | `did:key:…` | Embedded; a `did:key` needs no host, the `did:web` that arrives with the mock VDR publisher task resolves on its host's `/.well-known/did.json` |
-| Credential issuer (OpenID4VCI) | `mosip.certify.identifier`, Certify's domain URL | `http://certify-nginx` | Wallets fetch its metadata. It is not the access tokens' audience: Certify accepts a token whose `aud` holds one of `mosip.certify.authn.allowed-audiences` in the installation's properties, which are the wallet client (`AUTH_SERVER_WALLET_CLIENT_ID`, `wallet-demo` in both stand-in realms, whose client has its own audience mapper) and the credential endpoint `…/v1/certify/issuance/credential`, in the network or on `CERTIFY_PUBLIC_BASE_URL` (the `smoke` client's mapper and, in `hackathon`, both scopes' mappers add `http://certify-nginx/v1/certify/issuance/credential`) |
-| The Authorization Server's issuer | `AUTH_SERVER_ISSUER` ([Authorization Server](#authorization-server)) | `http://keycloak:8080/realms/<realm>` | In every access token and Certify's metadata; Certify's issuer URI must equal it |
+| JSON-LD context, one per credential type | The `context` and the template's `@context` in `deploy/<name>/certify/credentials/*.json`, rewritten by `template-sync` to `VDR_BASE_URL` | `http://vdr.localhost/contexts/<type>/v1.json`, through Traefik to `vdr` | Embedded in every credential; fetched by every verifier |
+| Status-list URL | Certify, from `mosip_certify_domain_url` (`CERTIFY_PUBLIC_BASE_URL`) | `http://issuer.localhost/v1/certify/credentials/status-list/<id>` | Embedded in every credential (`credentialStatus.statusListCredential`); fetched by every verifier for revocation |
+| Issuer identifier | `CERTIFY_DID` in `.env` (the properties' `did-url`), written by `scripts/deploy.sh` from the keystore, and every `credential_config` row's `did_url`, written by `template-sync` | `did:key:…` | Embedded; a `did:key` needs no host |
+| Credential issuer (OpenID4VCI) | `mosip.certify.identifier`, Certify's domain URL | `http://issuer.localhost` | Wallets fetch its metadata. It is not the access tokens' audience: Certify accepts a token whose `aud` holds one of `mosip.certify.authn.allowed-audiences` in the installation's properties, the credential endpoint `…/v1/certify/issuance/credential` in the network (`http://certify-nginx`, with and without `:80`) or on `CERTIFY_PUBLIC_BASE_URL` |
+| The Authorization Server's issuer | `AUTH_SERVER_ISSUER` ([Authorization Server](#authorization-server)) | `.env.example`'s `https://oauth-dev.ait-itserv.dpi.ait.ac.th/realms/ait-dev`; the stand-in's `http://auth.localhost/realms/<realm>` | In every access token and Certify's metadata; Certify's issuer URI must equal it |
 
-In a deployment every context URL is `<CERTIFY_PUBLIC_BASE_URL>/contexts/<type>/v1.json`, so Certify's public base URL is the ingress's hostname: the ingress routes `/contexts/` (to `certify-nginx`, which proxies to `vdr`; on transcript-demo, `public-gateway` to `vdr`), and it also forwards Certify's OpenID4VCI paths, so one host serves the credential issuer, the status lists and the contexts. On transcript-demo that is `public-gateway`; on issuer-dev, infra's ingress ([Servers](#servers)). What that host must block is in [Ingress the Issuer needs](#ingress-the-issuer-needs) and the [Ingress allowlist](#ingress-allowlist). `bootstrap.sh` enforces the rule: its validation fails unless every `credential_config` row's `context` is `<base>/contexts/<type>/v<n>.json,https://www.w3.org/ns/credentials/v2` and the issuer metadata lists the same `@context`, the base being taken from `STUDENT_CONTEXT_URL` in `.env` when set, else from `CERTIFY_PUBLIC_BASE_URL` when it is `https`, else the local `http://host.docker.internal:9098`.
+In a deployment every context URL is `<VDR_BASE_URL>/contexts/<type>/v1.json`. The credential files carry the local `http://vdr.localhost/...` addresses, and `template-sync` rewrites them to `VDR_BASE_URL` at every start, for every file of the installation. So the VDR's hostname is the host of the contexts, and Certify's public base URL is the host of the credential issuer and the status lists. What those hosts must block is in [Ingress the Issuer needs](#ingress-the-issuer-needs) and the [Ingress allowlist](#ingress-allowlist).
 
-Each row carries its context URL twice, and both must name it identically: the `context` column (plain text) and the `@context` array inside the `vc_template` column, which is base64-encoded JSON. At bring-up `bootstrap.sh` moves the `ait-transcript` row to `<base>/contexts/transcript/v1.json` with `vc-stack/context_refresh.sql`, which rewrites both columns, then restarts Certify (and the harness's Mimoto). That script matches only the `ait-transcript` row and the `transcript` path, so the hackathon rows (`developer-passport`, `achievement-certificate`) keep `http://host.docker.internal:9098/contexts/<type>/v1.json`, and a hackathon bring-up with an `https` base fails the validation above. Until a script covers them, a hackathon deployment edits `installations/hackathon/certify_seed.sql` before the database's first start, in each of the two rows: the first URL of the `context` column, and the `vc_template` value, decoded from base64, its `@context` entry for the same URL replaced, and re-encoded as base64 on a single line (Certify's decoder rejects line breaks). On a database already seeded, the same two columns are updated in place, as `context_refresh.sql` does for the AIT row, and Certify is restarted. **Gap, for the owner to close before the hackathon deploy:** no committed step rewrites the hackathon rows; either `context_refresh.sql` is widened to every row and context, or the deployed seed is written with the public URLs.
+Each row carries its context URL twice, and both must name it identically: the `context` column (plain text) and the `@context` array inside the `vc_template` column, which is base64-encoded JSON. `template-sync` writes both from the same credential file, after the rewrite.
 
 Every credential's `id` also starts with `mosip.certify.data-provider-plugin.id-field-prefix-uri`, `https://ait.example/credential/` in both installations: embedded, never fetched.
 
 ## Ingress allowlist
 
-Every host port of the Compose files, with the deployment that publishes it. Public ports are public for the paths listed only; every other path on them is internal. Services without a host port (`keycloak-server`, `gateway`, `adapter`, `vdr`, `verify-database`, `demo-database`) are internal; `vdr` is reached through the ingress and `certify-nginx`. Certify's management, ledger-search, status and credential-configuration APIs are unauthenticated in stock Certify, so this list is part of what infra deploys. On issuer-dev, infra's ingress takes the place of `public-gateway` (`9098`) and carries the paths of [Ingress the Issuer needs](#ingress-the-issuer-needs).
+Only Traefik publishes host ports. It routes by host: each service with `traefik.enable=true` has a router whose rule is a `TRAEFIK_*_RULE` variable, and every path of that host reaches the service. Services without a router (`database`, `certify`, `template-sync`, `verify`, `renderer`, `mimoto-db`) are internal. Certify's management, ledger-search, status and credential-configuration APIs are unauthenticated in stock Certify, so this list is part of what infra deploys.
 
 | Host port | Deployment | Service | Exposure | Public paths |
 |---|---|---|---|---|
-| `9080` | Demo | `keycloak` | public | The Authorization Server: `/realms/<realm>/` and `/resources/`. Internal: `/admin/` |
-| `4100` | Demo | `demo-app` | public | The Portal |
-| `4007` | Verify | `verify-ui` | public | The Verify UI |
-| `9098` | Demo | `public-gateway` | public | Certify's public base URL on transcript-demo (ask 1). Public: `/contexts/` (the `vdr` container; verifiers fetch it) and Certify's OpenID4VCI endpoints: `/.well-known/openid-credential-issuer`, `/.well-known/did.json`, `/v1/certify/.well-known/`, `/v1/certify/issuance/`, and `GET /v1/certify/credentials/status-list/` (verifiers fetch it). Every other path is blocked. Its `/v1/certify/` route forwards every Certify API to `certify` directly, so the ingress blocks `/v1/certify/ledger-search`, the status API `POST /v1/certify/credentials/status` (revoke), the credential-configuration API and the actuator; `/.well-known/` forwards to `certify-nginx`, so only the two documents above pass; `/v1/verify/` is `verify-service` (internal); `/v1/mimoto/` and, in `ait`, the phone-only locations are the test harness; `/realms/` duplicates `9080` and, if kept, is restricted as there. Its port 8080, Mimoto's config server, has no host port |
-| `9091` | Issuer | `certify-nginx` | internal | None directly: wallets and verifiers reach Certify's public paths and the contexts through the ingress, which on issuer-dev sends them all here. The Portal and the harness's Mimoto call it in the network, `bootstrap.sh` and `issuer-smoke.sh` on the host. It forwards every `/v1/certify/` path, so the ingress, not this port, does the blocking |
-| `9090` | Issuer | `certify` | internal | None: Certify directly |
-| `9095` | Verify | `verify-service` | internal | None: the Verify UI reaches it in the network (VP submission from phones is off) |
-| `6440` | Issuer | `database` | internal | None: Postgres |
-| `9099` | Demo | `mimoto-service` | internal | None: test harness, not deployed |
-| `4004` | Demo | `inji-web` | internal | None: test harness, not deployed |
+| `${TRAEFIK_WEB_PORT}` (`80`) | Demo | `traefik` | public | Every router below; with `compose.traefik-tls.yaml`, a redirect to HTTPS |
+| `${TRAEFIK_WEBSECURE_PORT}` (`443`) | Demo | `traefik` | public | `compose.traefik-tls.yaml` only: every router below, over HTTPS |
+| `${TRAEFIK_DASHBOARD_PORT}` (`8088`) | Demo | `traefik` | internal | None: Traefik's API and dashboard (`--api.insecure=true`) |
+
+| Router rule (local default) | Deployment | Service and port | Public paths |
+|---|---|---|---|
+| `TRAEFIK_CERTIFY_RULE` (`issuer.localhost`) | Issuer | `nginx`, 80 | Certify's public base URL (ask 1). Public: `/.well-known/openid-credential-issuer`, `/.well-known/did.json`, `/v1/certify/.well-known/`, `/v1/certify/issuance/`, and `GET /v1/certify/credentials/status-list/` (verifiers fetch it). Every other path is blocked: the nginx forwards every `/v1/certify/` path, so the ingress blocks `/v1/certify/ledger-search`, the status API `POST /v1/certify/credentials/status` (revoke), the credential-configuration API and the actuator |
+| `TRAEFIK_VDR_RULE` (`vdr.localhost`) | Issuer | `vdr`, 80 | `/contexts/` (verifiers fetch it), `/templates/`, `/assets/`, `/base-assets/` |
+| `TRAEFIK_VCGA_RULE` (`vcga.localhost`) | Issuer | `vcga`, 80 | The issuer list, the trusted verifiers and the trusted VCGAs |
+| `TRAEFIK_VERIFY_RULE` (`verifier.localhost`) | Verify | `verify-ui`, 8000 | The Verify UI; its `/v1/verify` goes to the verifier service (VP submission from phones is off) |
+| `TRAEFIK_GATEWAY_RULE` (`gateway.localhost`) | Gateway | `gateway`, 8000 | None: the Gateway is internal. Locally Certify reaches it through this router |
+| `TRAEFIK_ADAPTER_RULE` (`adapter.localhost`) | Mock Adapter | `adapter`, 8000 | None: the Adapter is internal. Locally Certify reaches it through this router |
+| `TRAEFIK_AUTH_RULE` (`auth.localhost`) | Demo | `keycloak`, 8080 | The Authorization Server: `/realms/<realm>/` and `/resources/`. Internal: `/admin/` |
+| `TRAEFIK_PORTAL_RULE` (`portal.localhost`) | Demo | `demo-app`, 4100 | The Portal |
+| `TRAEFIK_WALLET_RULE` (`wallet.localhost`) | Demo | `web-wallet`, 3004 | Inji Web |
+| `TRAEFIK_VCLAB_RULE` (`lab.localhost`) | Demo | `vc-lab`, 4200 | VC Lab |
+| `TRAEFIK_DASHBOARD_RULE` (`traefik.localhost`) | Demo | Traefik's dashboard | None |
+| ``Host(`mimoto.localhost`)``, fixed | Demo | `mimoto`, 8099 | None: local only |
 
 ## Start order and readiness
 
-1. Postgres first, one per deployment that needs one (`database`, `verify-database`, `demo-database`). Their init scripts and the installation's seed run on an empty data directory only, so a changed seed needs a fresh database. Certify needs the Issuer's.
-2. Keycloak (`keycloak-server`, then its nginx, in Demo) before Certify validates tokens: Certify fetches the server's keys from `AUTH_SERVER_JWKS_URL`. On issuer-dev, infra's Keycloak is already up.
-3. Certify, then `certify-nginx`; the adapter and the Gateway in any order (neither the Gateway nor the plugin calls anything at startup); `vdr` before `public-gateway`. Demo starts after the Issuer and Verify: `public-gateway` depends on `certify-nginx`, `verify-service` and `vdr`, and Mimoto on `certify-nginx` and its config server, `public-gateway`, which starts first because it resolves every upstream per request (step 4).
-4. `certify-nginx`, `keycloak` and `public-gateway` name their upstreams through variables with `resolver 127.0.0.11 valid=10s`, so they re-resolve per request (cached ten seconds) and follow a recreated upstream without a restart. `127.0.0.11` is Docker's embedded DNS and exists only under Docker; elsewhere that line names the platform's resolver. What does not re-resolve is restarted by `bootstrap.sh`: `verify-ui`'s stock proxy to `verify-service`, and the harness's Mimoto (it loads Certify's metadata at start) and Inji Web (`vc-stack/nginx.conf` names `mimoto-service` directly). In Mode B, its default and the Keycloak mode this chain runs, it restarts `keycloak`, `certify-nginx`, `mimoto-service`, `inji-web`, `public-gateway` and `verify-ui` after every bring-up; Mode A (`--mode=a`, the eSignet mock) restarts only `mimoto-service`, `inji-web` and `verify-ui`. A deployment without `bootstrap.sh` restarts `verify-ui` after recreating `verify-service`.
-5. After a fresh keystore (first start, or a wipe), `bootstrap.sh` reads the live `did:key` from `/.well-known/did.json`, writes it into every `credential_config` row and `CERTIFY_DID` in `vc-stack/.env`, and recreates Certify. The full stack's `bootstrap.sh` run does it; issuer-dev runs `bootstrap.sh --did-refresh` after every `compose up`. With a key held by infra (ask 2), `CERTIFY_DID` is set once.
-6. A row changed through template-sync needs nothing restarted. Where Mimoto's metadata cache isn't 0, Mimoto hands out the old metadata until the cache expires. A changed jar needs Certify recreated; a changed realm, `keycloak-server` recreated; a changed `gateway.env`, the Gateway recreated; a changed Authorization Server setting, Certify and `demo-app` recreated and the issuer list rendered again (`run-demo.sh`); a changed adapter CSV, nothing.
+1. Postgres first: `database` (Certify's and Verify's), and locally `mimoto-db`. Their init scripts run on an empty data directory only. `certify`, `template-sync` and `verify` wait for `database` to be healthy.
+2. `template-sync` runs and exits before Certify starts (`service_completed_successfully`).
+3. Keycloak before Certify validates tokens: Certify fetches the server's keys from `AUTH_SERVER_JWKS_URL`. On issuer-dev, infra's Keycloak is already up.
+4. Certify, then its nginx; the adapter and the Gateway in any order (neither the Gateway nor the plugin calls anything at startup); `vdr`, `vcga`, `web-wallet` and Traefik in any order. `vc-lab` starts after `renderer` starts, without waiting for it. Mimoto starts once `mimoto-db` is healthy and `vdr` has started.
+5. Certify's nginx and Inji Web's nginx name their upstreams through variables with `resolver 127.0.0.11 valid=10s`, so they re-resolve per request (cached ten seconds) and follow a recreated upstream without a restart. `127.0.0.11` is Docker's embedded DNS and exists only under Docker; elsewhere that line names the platform's resolver. Traefik follows containers through the Docker socket. `verify-ui`'s stock proxy to the verifier service does not re-resolve, so a deployment restarts `verify-ui` after recreating `verify`.
+6. Before `docker compose up`, `scripts/deploy.sh` generates the keystore when it is missing and writes its `did:key` to `CERTIFY_DID` in `.env`, at every run. With a key held by infra (ask 2), `CERTIFY_DID` is set once.
+7. A row changed through template-sync needs nothing restarted. Where Mimoto's metadata cache isn't 0, Mimoto hands out the old metadata until the cache expires. A changed credential file needs `template-sync` run again, which every `scripts/deploy.sh` run does; a changed jar, a new Certify image and Certify recreated; a changed realm, `keycloak` recreated; a changed `gateway.env`, the Gateway recreated; a changed Authorization Server setting, Certify and `demo-app` recreated; a changed adapter CSV, nothing.
 
 ## How this page is checked
 
-`vc-stack/test_configuration_contract.py` (host only, no Docker; CI's host-tests job runs it) compares this page with the folder files `vc-stack/compose.yaml` includes (`vc-stack/<folder>/compose.yaml`) in both directions: each check fails on an entry present on one side only, or in the wrong deployment's section.
+`tests/test_configuration_contract.py` (host only, no Docker; CI's host-tests job runs it) compares this page with the root `compose*.yaml` files, all but `compose.certify-build.yaml`, in both directions: each check fails on an entry present on one side only, or in the wrong deployment's section.
 
-- Deployments: each folder has exactly one section, which names it in its `**Deploy:**` line and its `compose.yaml`, and has a `**Needs from the other deployments:**` line.
-- Services: a section's Services table names the services of its folder, and each Image cell equals the service's `image`, or `built from <Dockerfile path>`.
-- Per service: a section's rows (service, Kind, Name, Scope, and Source for a mount) equal its folder's: the name of every `environment` entry; every `env_file` path, and the variable names in it, read from every installation's `gateway.env` and `authorization-server.env` (each must name the same variables in every installation); every volume's container target and its source as a repository path, `<name>` for the installation; and every `ports` entry as written. Scope is derived from the Compose value or source: `installation` when it contains `${INSTALLATION}`, `environment` for any other `${…}`, else `shared`. A variable an env file sets is `environment` when its value there is a `${…}` that `vc-stack/.env` can override, else `installation`, and it must be the same in every installation.
-- Compose variables: a section's Variable column equals the `${…}` names its folder's Compose file and env files interpolate.
-- [Servers](#servers): each server's Compose file exists, and the folders it includes are the deployments its row names. The two tables name every top-level Compose file of `vc-stack/` and nothing else. Each no-Gateway form includes its stack's folders but `gateway/`, merges `vc-stack/issuer/no-gateway.yaml` over the Issuer's file, and that file sets exactly the environment its row names. Certify passes `MOSIP_CERTIFY_GATEWAY_ENABLED` and `MOSIP_CERTIFY_GATEWAY_URL` through from `vc-stack/.env`, and each installation's properties set the gate on, with the `NO GATEWAY` comment above the URL.
-- [Ingress allowlist](#ingress-allowlist): the host ports equal Compose's published host ports, each with its service and the deployment that defines it, and each Exposure is `public` or `internal`.
-- Mimoto's config server: both config-server URIs of `mimoto-bootstrap.properties` name a Demo service that mounts the configuration, and the Issuer mounts none of Mimoto's files. No folder but Demo depends on a service outside its own folder.
+- Deployments: a section is a deployment when it has a `**Deploy:**` line, which names each Compose file with its services in brackets, `` `compose.mock.yaml` (`gateway`) ``. Each file exists and defines the services named with it, every Compose service is named by exactly one Deploy line, and each deployment has a `**Needs from the other deployments:**` line.
+- Services: a section's Services table names the services of its Deploy line, and each Image cell equals the service's `image`, `built from <Dockerfile path>`, or both, comma-separated.
+- Per service: the rows under a service's heading (Kind, Name, Scope, and Source for a mount) equal what every Compose file that defines the service gives it, overlays such as `compose.mimoto.yaml` and `compose.traefik-tls.yaml` included: the name of every `environment` entry; every `env_file` path, and the variable names in it, read from every installation's copy (each must name the same variables in every installation); every volume's container target, with its source as a repository path (`<name>` for the installation) or a named volume's key; and every `ports` entry as written. Scope is derived from the Compose value or source: `installation` when it contains `${INSTALLATION}`, `environment` for any other `${…}`, else `shared`; a named volume takes the scope of its top-level `name:`. A variable an env file sets is `environment` when its value there is a `${…}` that `.env` can override, else `installation`.
+- Compose variables: a section's Variable column equals the `${…}` names its services' specs and env files interpolate, the environment entries passed through without a value, and the top level (project name, networks, volumes) of the files that define those services.
+- Compose files: every `compose….yaml` the page names exists.
+- [Ingress allowlist](#ingress-allowlist): the host ports equal Compose's published host ports, each with its service and a deployment whose Deploy line names it, and each Exposure is `public` or `internal`.
 
-It does not check values (environment values, Compose defaults, "A deployment sets", the Notes column), command flags such as Keycloak's, mount options, the allowlist's paths or whether a port's exposure is right, any URL (the URL tables, the context URLs, the nginx routes, [Ingress the Issuer needs](#ingress-the-issuer-needs)), the Fixtures to replace tables, the [Per-installation settings](#per-installation-settings), or the start order and scaling text. Last run 2026-11-02: pass. The fixtures, URLs and per-installation settings were checked by hand against `installations/ait/`, `installations/hackathon/` and `vc-stack/config/` on 2026-10-21, and the Issuer's, Demo's and Servers' text against the folder files, `public-gateway-nginx.conf`, `certify-nginx.conf` and `issuer-dev.yaml` on 2026-10-30.
+It does not check values (environment values, Compose defaults, "A deployment sets", the Notes column), command flags, mount options, networks, profiles, the allowlist's router table or paths, whether a port's exposure is right, any URL (the URL tables, the context URLs, the nginx routes, [Ingress the Issuer needs](#ingress-the-issuer-needs)), the Servers section, the Fixtures to replace tables, the [Per-installation settings](#per-installation-settings), or the start order and scaling text.
