@@ -83,6 +83,14 @@ body.ait_theme,
   background-image: linear-gradient(90deg, #115e5914, #0f766e14);
 }
 
+/* Upstream draws its logo as an inline SVG in the JS bundle, so the AIT logo the Dockerfile copies in replaces it here. */
+nav a.items-center[href="/"] {
+  background: url("/assets/images/inji_verify.svg") left center / contain no-repeat;
+}
+nav a.items-center[href="/"] > svg {
+  visibility: hidden;
+}
+
 /* Header customization */
 header {
   border-bottom: 1px solid #e2e8f0 !important;
