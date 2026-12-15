@@ -219,6 +219,7 @@ To ensure deployments are reliable without stalling on external dependencies, te
 # ------------------------------------------------------------------------------
 COMPOSE_PROJECT_NAME=vc-stack
 COMPOSE_FILE=compose.database.yaml:compose.certify.yaml:compose.verify.yaml:compose.web-wallet.yaml:compose.trust.yaml:compose.traefik.yaml:compose.traefik-tls.yaml
+# The staff Portal: append :compose.portal.yaml once its two settings are in .env (.env.example, section 9).
 INSTALLATION=ait
 TENANT=ait
 IMAGE_TAG=latest
@@ -239,6 +240,7 @@ TRAEFIK_VERIFY_RULE=Host(`verifier-dev.ait-vc.dpi.ait.ac.th`)
 TRAEFIK_WALLET_RULE=Host(`wallet-dev.ait-vc.dpi.ait.ac.th`)
 TRAEFIK_VDR_RULE=Host(`vdr-dev.ait-vc.dpi.ait.ac.th`)
 TRAEFIK_VCGA_RULE=Host(`vcga-dev.ait-vc.dpi.ait.ac.th`)
+TRAEFIK_PORTAL_RULE=Host(`portal-dev.ait-vc.dpi.ait.ac.th`)
 TRAEFIK_VCLAB_RULE=Host(`lab.localhost`)
 TRAEFIK_DASHBOARD_RULE=Host(`traefik.localhost`)
 

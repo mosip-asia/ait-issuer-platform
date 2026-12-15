@@ -1,0 +1,51 @@
+# ==============================================================================
+# The Portal on a server
+# ==============================================================================
+# The Portal's published image on Certify's network, behind one shared password that Traefik asks for.
+#
+# The Portal's own staff sign-in is a persona picker with no password, and staff can revoke any credential, so no
+# server runs it without this password until the real sign-in exists.
+#
+# To run it, append this file to a server's COMPOSE_FILE and set in its .env (.env.example explains each):
+#   TRAEFIK_PORTAL_RULE, PORTAL_BASIC_AUTH, AIT_DEMO_SESSION_SECRET, CERTIFY_DB_PASSWORD
+#
+# Local stacks use demo-app in compose.mock.yaml instead. It mounts the source folders, which a server's sparse
+# checkout doesn't have.
+# ==============================================================================
+networks:
+  certify-network:
+    name: ${COMPOSE_PROJECT_NAME}-certify-net
+
+volumes:
+  # Named per Installation, like the database's. deploy.sh --wipe (down -v) deletes both.
+  portal-db:
+    name: ${COMPOSE_PROJECT_NAME}_portal-db_${INSTALLATION}
+
+services:
+  portal:
+    image: ghcr.io/mosip-asia/ait-vc:${IMAGE_TAG}
+    restart: unless-stopped
+    command: ["uvicorn", "portal.main:app", "--host", "0.0.0.0", "--port", "4100"]
+    environment:
+      - AIT_DEMO_DB=/var/lib/portal/requests.db
+      - AIT_DEMO_SESSION_SECRET=${AIT_DEMO_SESSION_SECRET:?set it in .env, see .env.example}
+      - CERTIFY_DB_PASSWORD=${CERTIFY_DB_PASSWORD}
+      - INJI_VERIFY_URL=${INJI_VERIFY_URL}
+      - INJI_WEB_URL=${INJI_WEB_URL}
+    env_file:
+      - ./deploy/${INSTALLATION}/authorization-server.env
+      - ./deploy/${INSTALLATION}/portal.env
+    volumes:
+      - portal-db:/var/lib/portal
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.portal.rule=${TRAEFIK_PORTAL_RULE}"
+      - "traefik.http.routers.portal.middlewares=portal-password"
+      - "traefik.http.middlewares.portal-password.basicauth.users=${PORTAL_BASIC_AUTH:?set it in .env, see .env.example}"
+      - "traefik.http.middlewares.portal-password.basicauth.removeheader=true"
+      - "traefik.http.services.portal.loadbalancer.server.port=4100"
+    depends_on:
+      database:
+        condition: service_healthy
+    networks:
+      - certify-network
