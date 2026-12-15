@@ -71,8 +71,8 @@ It is safe to run again, so retry it after any failure. It does these things in 
 
 1. Refuses, printing the two `.env` lines to set, unless Certify trusts the local Keycloak.
 2. Generates Mimoto's client key once, in `deploy/ait/mimoto/` (git-ignored). Nothing secret is committed.
-3. Writes Certify's live `did:key` into `.env` as `CERTIFY_DID` when `.env` holds another one: the example's placeholder, or the key `deploy.sh` read from a fresh keystore before Certify replaced it. Without the live DID every credential signs with a key nobody can resolve, and every verifier, Mimoto included, rejects it.
-4. Builds the `ait-mimoto` image from this checkout (the first build takes a few minutes; a build with nothing changed takes seconds), then starts the overlay: Mimoto and its own Postgres database. The overlay passes `CERTIFY_DID` to `template-sync`, so Compose re-syncs the credential files with the live DID and recreates Certify. The VDR gains Mimoto's three files under `/templates/`: the issuers list, the trusted verifiers and the CBEFF schema ("Running it on dev", item 2). It places no template: the version folders are already there, in the checkout the local VDR serves.
+3. Writes Certify's live `did:key` into `.env` as `CERTIFY_DID` when `.env` holds another one: the example's placeholder, if the stack was started without `deploy.sh`. Without the live DID every credential signs with a key nobody can resolve, and every verifier, Mimoto included, rejects it.
+4. Builds the `ait-mimoto` image from this checkout (the first build takes a few minutes; a build with nothing changed takes seconds), then starts the overlay: Mimoto and its own Postgres database. When step 3 changed `CERTIFY_DID`, Compose re-syncs the credential files with it and recreates Certify. The VDR gains Mimoto's three files under `/templates/`: the issuers list, the trusted verifiers and the CBEFF schema ("Running it on dev", item 2). It places no template: the version folders are already there, in the checkout the local VDR serves.
 5. Tells the local Keycloak's `wallet-demo` client to trust Mimoto's key, through Keycloak's admin CLI. The committed realm file is unchanged.
 6. Waits until Mimoto serves its issuers list, and prints `Mimoto is up at http://mimoto.localhost/v1/mimoto`.
 
@@ -207,7 +207,7 @@ chmod -R a+rX /tmp/creds
 compose run --rm -T -e CREDENTIALS_DIR=/test-credentials -v /tmp/creds:/test-credentials:ro template-sync
 ```
 
-Nothing is restarted: once template-sync has stored the file, Certify's metadata, the next credential it signs and the next print follow it. `template-sync` keeps Certify's live DID because `.env` holds it as `CERTIFY_DID` and the overlay passes it on (steps 3 and 4 of the start command in section 2); with the placeholder every credential would fail to verify. Mimoto fetches Certify's metadata with a cache, which the local Mimoto sets to 0 so a published file shows at once; a Mimoto that was already running keeps its old setting until it is recreated.
+Nothing is restarted: once template-sync has stored the file, Certify's metadata, the next credential it signs and the next print follow it. `template-sync` keeps Certify's live DID because `.env` holds it as `CERTIFY_DID`, which Compose passes on (step 3 of the start command in section 2); with the placeholder every credential would fail to verify. Mimoto fetches Certify's metadata with a cache, which the local Mimoto sets to 0 so a published file shows at once; a Mimoto that was already running keeps its old setting until it is recreated.
 
 To put the committed files back:
 

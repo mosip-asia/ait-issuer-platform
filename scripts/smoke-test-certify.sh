@@ -111,15 +111,16 @@ if [ -n "$DID_RESP" ] && echo "$DID_RESP" | jq -e . >/dev/null 2>&1; then
   KEY_COUNT=$(echo "$DID_RESP" | jq -r '(.verificationMethod // []) | length')
   PUB_KEY_MULTI=$(echo "$DID_RESP" | jq -r '.verificationMethod[0].publicKeyMultibase // empty' 2>/dev/null || echo "")
   echo -e "  ${GREEN}✓${NC} Configured DID: ${CYAN}${ISSUER_DID}${NC}"
-  if [ -n "$PUB_KEY_MULTI" ]; then
-    DERIVED_DID="did:key:${PUB_KEY_MULTI}"
-    echo -e "  ${GREEN}✓${NC} Keystore Derived did:key: ${CYAN}${DERIVED_DID}${NC}"
-    if [[ "$ISSUER_DID" == *"PLACEHOLDER"* ]] || [ "$ISSUER_DID" != "$DERIVED_DID" ]; then
-      echo -e "  ${YELLOW}ℹ${NC} Notice: Configured CERTIFY_DID differs from live keystore did:key."
-      echo -e "    Update CERTIFY_DID in .env to: ${BOLD}${DERIVED_DID}${NC}"
-    fi
+  if [ -z "$PUB_KEY_MULTI" ]; then
+    echo -e "  ${RED}✗${NC} No signing key listed, so Certify can't sign a credential"
+    FAILED=1
+  elif [ "$ISSUER_DID" != "did:key:${PUB_KEY_MULTI}" ]; then
+    echo -e "  ${RED}✗${NC} Certify signs with ${CYAN}did:key:${PUB_KEY_MULTI}${NC}, so verifiers reject what it issues"
+    echo -e "    scripts/deploy.sh writes that ID to CERTIFY_DID in .env and starts Certify with it"
+    FAILED=1
+  else
+    echo -e "  ${GREEN}✓${NC} It is the signing key's ID (${KEY_COUNT} public key(s) listed)"
   fi
-  echo -e "  ${GREEN}✓${NC} Verification Methods: ${KEY_COUNT} public key(s) registered"
 else
   echo -e "  ${RED}✗${NC} Could not fetch valid JSON DID document from ${DID_URL}"
   FAILED=1
@@ -132,7 +133,12 @@ if JWKS_RESP=$(fetch_json "$JWKS_URL" "JWKS endpoint"); then
   KEY_IDS=$(echo "$JWKS_RESP" | jq -r '[.keys[].kid // empty] | join(", ")')
   KEY_TYPES=$(echo "$JWKS_RESP" | jq -r '[.keys[].kty // empty] | unique | join(", ")')
 
-  echo -e "  ${GREEN}✓${NC} Public JWKS: ${GREEN}${JWKS_KEYS} key(s) active${NC} (Types: ${KEY_TYPES:-None})"
+  if [ "$JWKS_KEYS" -eq 0 ]; then
+    echo -e "  ${RED}✗${NC} Public JWKS lists no key"
+    FAILED=1
+  else
+    echo -e "  ${GREEN}✓${NC} Public JWKS: ${GREEN}${JWKS_KEYS} key(s) active${NC} (Types: ${KEY_TYPES:-None})"
+  fi
   if [ -n "$KEY_IDS" ]; then
     echo -e "  ${GREEN}✓${NC} Active Key IDs: ${CYAN}${KEY_IDS}${NC}"
   fi
