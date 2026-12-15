@@ -47,6 +47,10 @@ run_release_checks() {
   elif ! COMPOSE_PATH_SEPARATOR=: COMPOSE_FILE=compose.mock.yaml docker compose config --quiet; then
     log_err "Mock compose.mock.yaml configuration failed validation."
     rc=1
+  elif ! COMPOSE_PATH_SEPARATOR=: COMPOSE_FILE=compose.database.yaml:compose.certify.yaml:compose.portal.yaml \
+      PORTAL_BASIC_AUTH=check AIT_DEMO_SESSION_SECRET=check docker compose config --quiet; then
+    log_err "Portal compose.portal.yaml configuration failed validation."
+    rc=1
   elif ! COMPOSE_PATH_SEPARATOR=: COMPOSE_FILE=compose.certify-build.yaml docker compose config --quiet; then
     log_err "Certify build compose.certify-build.yaml configuration failed validation."
     rc=1

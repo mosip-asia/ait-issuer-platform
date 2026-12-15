@@ -103,7 +103,7 @@ COMPOSE_PATH_SEPARATOR=: COMPOSE_FILE="$(grep ^COMPOSE_FILE= .env | cut -d= -f2-
 
 ## Running it on dev
 
-What the Portal needs where it is deployed. Each item says how to see it working locally. Today dev doesn't run the Portal: CD runs `scripts/deploy.sh` with dev's own `.env`, and the Portal's service is defined only in `compose.mock.yaml`, behind the `portal-gateway` profile, beside the stand-in Keycloak and mock Adapter that dev must not run. How the Portal is started on dev is Jo's to design. Every setting is in the [configuration contract](../project/issuer-v0.1/configuration-contract.md#demo-app).
+What the Portal needs where it is deployed. Each item says how to see it working locally. On a server `compose.portal.yaml` runs it: the published image on Certify's network, its request database on a volume, and Traefik asking for one shared password before any page opens. Only that password lets it have a public address before the real sign-in (item 1, "Who can reach it"). The file's header lists what it needs in `.env`. The local service, `demo-app` in `compose.mock.yaml`, sits behind the `portal-gateway` profile beside the stand-in Keycloak and mock Adapter, which no server runs. Every setting is in the [configuration contract](../project/issuer-v0.1/configuration-contract.md#demo-app).
 
 ### 1. The Portal on Certify's internal network, with the Certify base URL
 
