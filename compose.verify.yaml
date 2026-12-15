@@ -21,6 +21,7 @@ services:
       context: .
       dockerfile: src/verifier/Dockerfile
     image: ghcr.io/mosip-asia/ait-verify-ui:${IMAGE_TAG}
+    restart: unless-stopped
     environment:
       - DEFAULT_TITLE=${VERIFIER_TITLE}
       - DEFAULT_THEME=ait_theme
@@ -51,6 +52,7 @@ services:
   verify:
     image: injistack/inji-verify-service:0.17.0
     user: root
+    restart: unless-stopped
     extra_hosts:
       - "host.docker.internal:host-gateway"
       - "vdr.localhost:host-gateway"

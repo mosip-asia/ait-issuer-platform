@@ -218,7 +218,7 @@ To ensure deployments are reliable without stalling on external dependencies, te
 # 0. Compose Configuration & Tenant
 # ------------------------------------------------------------------------------
 COMPOSE_PROJECT_NAME=vc-stack
-COMPOSE_FILE=compose.database.yaml:compose.certify.yaml:compose.verify.yaml:compose.web-wallet.yaml:compose.traefik.yaml:compose.traefik-tls.yaml
+COMPOSE_FILE=compose.database.yaml:compose.certify.yaml:compose.verify.yaml:compose.web-wallet.yaml:compose.trust.yaml:compose.traefik.yaml:compose.traefik-tls.yaml
 INSTALLATION=ait
 TENANT=ait
 IMAGE_TAG=latest
@@ -233,11 +233,12 @@ TRAEFIK_DASHBOARD_PORT=8088
 ACME_EMAIL=admin@dpi.ait.ac.th
 
 # Traefik Edge Ingress Host Routing Rules (Public FQDNs only - no *.localhost in TLS rules)
-TRAEFIK_CERTIFY_RULE=Host(`issuer-dev.ait-vc.dpi.ait.ac.th`)
+# The path list is what keeps Certify's admin APIs off the internet: they ask for no login.
+TRAEFIK_CERTIFY_RULE=Host(`issuer-dev.ait-vc.dpi.ait.ac.th`) && (PathPrefix(`/.well-known/`) || PathPrefix(`/v1/certify/.well-known/`) || PathPrefix(`/v1/certify/issuance/`) || (Method(`GET`) && PathPrefix(`/v1/certify/credentials/status-list/`)))
 TRAEFIK_VERIFY_RULE=Host(`verifier-dev.ait-vc.dpi.ait.ac.th`)
 TRAEFIK_WALLET_RULE=Host(`wallet-dev.ait-vc.dpi.ait.ac.th`)
-TRAEFIK_VDR_RULE=Host(`vdr.localhost`)
-TRAEFIK_VCGA_RULE=Host(`vcga.localhost`)
+TRAEFIK_VDR_RULE=Host(`vdr-dev.ait-vc.dpi.ait.ac.th`)
+TRAEFIK_VCGA_RULE=Host(`vcga-dev.ait-vc.dpi.ait.ac.th`)
 TRAEFIK_VCLAB_RULE=Host(`lab.localhost`)
 TRAEFIK_DASHBOARD_RULE=Host(`traefik.localhost`)
 
@@ -247,9 +248,9 @@ ISSUER_BASE_URL=https://issuer-dev.ait-vc.dpi.ait.ac.th
 INJI_WEB_URL=https://wallet-dev.ait-vc.dpi.ait.ac.th
 INJI_VERIFY_URL=https://verifier-dev.ait-vc.dpi.ait.ac.th
 KEYCLOAK_PUBLIC_BASE_URL=https://oauth-dev.ait-itserv.dpi.ait.ac.th
-VDR_BASE_URL=https://vdr.dpi.ait.ac.th
-VCGA_BASE_URL=https://vcga.dpi.ait.ac.th
-TRUSTED_VCGA_URLS=https://vcga.dpi.ait.ac.th
+VDR_BASE_URL=https://vdr-dev.ait-vc.dpi.ait.ac.th
+VCGA_BASE_URL=https://vcga-dev.ait-vc.dpi.ait.ac.th
+TRUSTED_VCGA_URLS=https://vcga-dev.ait-vc.dpi.ait.ac.th
 
 # ------------------------------------------------------------------------------
 # 2. Cryptographic Identity & Keystore (IMMUTABLE ONCE ISSUANCE BEGINS)

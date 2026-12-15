@@ -29,6 +29,7 @@ services:
       dockerfile: docker/Dockerfile.certify
     image: ${CERTIFY_IMAGE:-ghcr.io/mosip-asia/ait-certify:${IMAGE_TAG}}
     user: root
+    restart: unless-stopped
     extra_hosts:
       - "host.docker.internal:host-gateway"
       - "vdr.localhost:host-gateway"

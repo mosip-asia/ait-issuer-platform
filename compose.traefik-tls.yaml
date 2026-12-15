@@ -8,7 +8,7 @@
 # 4. Persist ACME certificates in a dedicated Docker volume
 #
 # Usage (in .env on dev server):
-#   COMPOSE_FILE=compose.database.yaml:compose.certify.yaml:compose.verify.yaml:compose.web-wallet.yaml:compose.traefik.yaml:compose.traefik-tls.yaml
+#   COMPOSE_FILE=compose.database.yaml:compose.certify.yaml:compose.verify.yaml:compose.web-wallet.yaml:compose.trust.yaml:compose.traefik.yaml:compose.traefik-tls.yaml
 # ==============================================================================
 services:
   traefik:
