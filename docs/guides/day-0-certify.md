@@ -121,7 +121,7 @@ GET /student/{sub}/student-id
 
 ### B. Keystore Configuration & Lifecycle Management
 
-Certify loads its Ed25519 private key from the keystore mounted into `/home/inji/CERTIFY_PKCS12/local.p12`:
+Certify keeps its master keys in the keystore mounted at `/home/inji/CERTIFY_PKCS12/local.p12`. The Ed25519 key it signs credentials with is in its database (`certify.key_store`), encrypted with one of those master keys. Certify creates it at its first start.
 - Keystore file: `deploy/<tenant>/private_key/CERTIFY_PKCS12/local.p12`
 - Configurable environment variables:
   ```ini
@@ -136,12 +136,11 @@ You can provision and manage `local.p12` using one of the following methods:
 1. **Option 1: Automatic Keystore Provisioning & DID Synchronization via `deploy.sh` (Recommended / Zero-Manual Setup)**
    The deployment runner `./scripts/deploy.sh <tenant>` handles the entire keystore and DID lifecycle automatically:
    - On initial Day-0 deployment, if `deploy/<tenant>/private_key/CERTIFY_PKCS12/local.p12` does not exist, `deploy.sh` automatically creates the parent directory and generates a fresh Ed25519 keypair inside `local.p12` (ensuring `0644` file permissions so container user `inji` UID 1001 can read it).
-   - It extracts the live public multibase key (`did:key:z6Mk...`) using `tools did --p12`.
-   - It automatically synchronizes `CERTIFY_DID` inside `.env` before launching the Docker Compose stack.
-   - **Direct Database Seeding (`template-sync`)**: The `template-sync` service mounts `local.p12` directly (`/app/keys/CERTIFY_PKCS12/local.p12:ro`) and reads the public key directly from the keystore, automatically seeding `credential_config.did_url` in PostgreSQL without manual copy-pasting.
+   - The key `deploy.sh` generates never signs. Once Certify runs, `deploy.sh` reads the ID of the key Certify does sign with from `/.well-known/did.json`. If `.env` holds another `CERTIFY_DID`, it writes the right one and starts `template-sync` and Certify again. Later runs find it correct and change nothing.
+   - `template-sync` gets `CERTIFY_DID` from `.env` and writes it into every credential configuration (`credential_config.did_url`).
 
-2. **Option 2: Pre-generate or Inspect Keystore Manually via `tools did` (Offline / Standalone CLI)**
-   If you want to generate or inspect the keystore ahead of time before running deployment:
+2. **Option 2: Pre-generate the Keystore Manually via `tools did` (Offline / Standalone CLI)**
+   If you want to generate the keystore ahead of time before running deployment (`tools did` prints that file's key ID, which is not the issuer's):
 
    - **Generate a new keystore via Docker** (no host Python or dependencies required):
      ```bash
@@ -153,17 +152,6 @@ You can provision and manage `local.p12` using one of the following methods:
    - **Generate a new keystore via `uv` (Local Development)**:
      ```bash
      uv run tools did --generate deploy/ait/private_key/CERTIFY_PKCS12/local.p12
-     ```
-
-   - **Inspect and extract `did:key` from an existing `.p12` keystore**:
-     ```bash
-     # Via Docker
-     docker run --rm -v "$(pwd):/work" -w /work \
-       ghcr.io/mosip-asia/ait-vc:${IMAGE_TAG:-latest} \
-       tools did --p12 deploy/ait/private_key/CERTIFY_PKCS12/local.p12
-
-     # Or via uv
-     uv run tools did --p12 deploy/ait/private_key/CERTIFY_PKCS12/local.p12
      ```
 
    > [!TIP]
@@ -210,43 +198,28 @@ You can provision and manage `local.p12` using one of the following methods:
 > 4. **Revocation Authority Lost**: W3C Bitstring Status Lists and StatusList2021 are signed and controlled by the original issuer DID. A new DID has no authority to update or revoke credentials issued under a previous DID.
 > 5. **Backup & Disaster Recovery Requirement**:
 >    - Treat `deploy/<tenant>/private_key/CERTIFY_PKCS12/local.p12` and `CERTIFY_DID` in `.env` as **permanent institutional root secrets**.
->    - Back up the keystore file to secure, encrypted disaster-recovery storage.
+>    - Back up `local.p12` and the database volume together, to secure, encrypted disaster-recovery storage. The signing key is in the database, encrypted with a master key from `local.p12`, so neither is enough alone.
 >    - Never delete or wipe the keystore volume after initial issuance begins.
 
 ---
 
 ### D. How `CERTIFY_DID` and Keystore Key Derivation Work
 
-> [!IMPORTANT]
-> **Understanding Certify's DID Document Architecture:**
-> In Inji Certify:
-> 1. **Cryptographic Public Key (Derived from Keystore)**: On startup, Certify loads the Ed25519 signing certificate from the keystore (`local.p12` under alias `CERTIFY_VC_SIGN_ED25519`), extracts the raw 32-byte public key, prepends the multicodec `0xed01`, and encodes it in Base58btc with prefix `z`. This is exposed dynamically inside the DID document at `.verificationMethod[0].publicKeyMultibase` (e.g. `z6MknvXD49undgXJCPeXFhVr4abNqu1S7jWqeSvis2PFr6EH`).
-> 2. **DID Document Root Identifier (`.id`) & Controller**: Certify does **not** dynamically synthesize `.id` from the keystore key. Instead, it reads the configured `did_url` from the database table `certify.credential_config` (which `template-sync` populates) and from its environment properties (`mosip.certify.data-provider-plugin.did-url=${CERTIFY_DID}`).
-> 
-> **Eliminating the Chicken-and-Egg Bootstrap Trap:**
-> Historically, if `CERTIFY_DID` was unconfigured, running `curl .../.well-known/did.json | jq -r .id` returned a placeholder, requiring manual query of `.verificationMethod[0]`, editing `.env`, and restarting containers.
-> 
-> In this platform, the chicken-and-egg problem is fully automated:
-> 1. **Pre-flight Synchronization (`deploy.sh`)**: When you run `./scripts/deploy.sh <tenant>`, it checks `deploy/<tenant>/private_key/CERTIFY_PKCS12/local.p12`. If missing, it generates it; then it extracts the `did:key` using `tools did --p12` and writes it to `CERTIFY_DID` in `.env` *before* starting Docker Compose.
-> 2. **Direct Keystore Reading (`template-sync`)**: `template-sync` mounts `local.p12` directly into `/app/keys/CERTIFY_PKCS12/local.p12:ro`. It inspects `local.p12` on startup to extract the genuine `did:key` and seeds PostgreSQL directly, eliminating discrepancies between `.env`, the database, and the signing key.
-> 3. **Certify Boot**: Certify boots with both `.id` and `.verificationMethod[0]` matching the exact key in `local.p12`.
-> 
-> **Manual Inspection & Verification:**
-> If you ever want to verify or inspect the key:
-> ```bash
-> # Extract from the live running Certify service:
-> curl -sf https://issuer.dpi.ait.ac.th/.well-known/did.json | jq -r '"did:key:" + .verificationMethod[0].publicKeyMultibase'
-> 
-> # Or inspect the local.p12 keystore directly using Docker:
-> docker run --rm -v "$(pwd):/work" -w /work ghcr.io/mosip-asia/ait-vc:${IMAGE_TAG:-latest} tools did --p12 deploy/ait/private_key/CERTIFY_PKCS12/local.p12
-> 
-> # Or using uv on host:
-> uv run tools did --p12 deploy/ait/private_key/CERTIFY_PKCS12/local.p12
-> ```
+`/.well-known/did.json` shows two things that must match, or every verifier rejects what Certify issues:
+
+1. **The signing key**, at `.verificationMethod[0].publicKeyMultibase`. Certify takes it from the key in its database and encodes it as multibase. It appears a little after Certify first answers, while the first start still creates the keys.
+2. **The issuer's ID**, at `.id`. Certify doesn't derive it from the key. It is `CERTIFY_DID`, through `credential_config.did_url` (written by `template-sync`) and `mosip.certify.data-provider-plugin.did-url`.
+
+So `CERTIFY_DID` can only be set once Certify has created its key. `deploy.sh` does that ([section 3.B](#b-keystore-configuration--lifecycle-management)), and the smoke test fails when the two differ or when no key is listed. `docker compose up` alone does neither.
+
+```bash
+# The ID of the key Certify signs with
+curl -sf https://issuer.dpi.ait.ac.th/.well-known/did.json | jq -r '"did:key:" + .verificationMethod[0].publicKeyMultibase'
+```
 
 ### E. How `CERTIFY_DID` and the Keystore are Applied
-- **`deploy.sh`**: Auto-populates `CERTIFY_DID` in `.env` based on `local.p12`.
-- **`template-sync`**: Reads `local.p12` directly to extract the multibase public key and updates every credential definition in PostgreSQL (`credential_config.did_url`).
+- **`deploy.sh`**: Writes the signing key's ID, read from the running Certify, to `CERTIFY_DID` in `.env`.
+- **`template-sync`**: Writes `CERTIFY_DID` into every credential definition in PostgreSQL (`credential_config.did_url`).
 - **`certify-installation.properties`**: Reads `mosip.certify.data-provider-plugin.did-url=${CERTIFY_DID}` and stamps it as the `issuer.id` inside every signed Verifiable Credential.
 
 ---
@@ -393,19 +366,19 @@ Deploy using the automated deployment runner:
 # Automated deployment (provisions keystore, synchronizes CERTIFY_DID in .env, pulls images, validates config, and starts containers)
 ./scripts/deploy.sh ait
 ```
-Or start the containers manually via Docker Compose (if `local.p12` already exists and `CERTIFY_DID` is already synchronized in `.env`):
+Or start the containers manually via Docker Compose (only once `deploy.sh` has written `CERTIFY_DID` to `.env`):
 ```bash
 docker compose -f compose.certify.yaml -f compose.trust.yaml -f compose.traefik.yaml up -d
 ```
 
 ### Step 4: Verify Keystore `did:key` & Cryptographic Binding
-Because `./scripts/deploy.sh` and `template-sync` handle keystore detection, key derivation, `.env` synchronization, and database seeding automatically, manual editing of `.env` is no longer required on Day-0.
+`./scripts/deploy.sh` writes the right `CERTIFY_DID` to `.env`, so nothing needs editing by hand.
 
 Confirm that the live public key matches across Certify, the database, and `.env`:
 ```bash
-# 1. Query Certify's DID document to retrieve the genuine public key derived from the keystore (local.p12):
+# 1. The ID of the key Certify signs with:
 LIVE_DID=$(curl -sf https://issuer.dpi.ait.ac.th/.well-known/did.json | jq -r '"did:key:" + .verificationMethod[0].publicKeyMultibase')
-echo "Live Keystore-derived Issuer DID: $LIVE_DID"
+echo "Signing key's ID: $LIVE_DID"
 
 # 2. Check the DID document root ID:
 DOC_ID=$(curl -sf https://issuer.dpi.ait.ac.th/.well-known/did.json | jq -r .id)
@@ -417,9 +390,8 @@ grep CERTIFY_DID .env
 All three values should match identically (`did:key:z6Mk...`).
 
 > [!NOTE]
-> - Do not query `.id` alone to determine the signing key; as explained in [Section 3.D](#d-how-certify_did-and-keystore-key-derivation-work), `.id` reflects the configured `CERTIFY_DID` while `.verificationMethod[0].publicKeyMultibase` reflects the actual keystore public key.
-> - You can also inspect `local.p12` directly using Docker: `docker run --rm -v "$(pwd):/work" -w /work ghcr.io/mosip-asia/ait-vc:${IMAGE_TAG:-latest} tools did --p12 deploy/ait/private_key/CERTIFY_PKCS12/local.p12` (or on host via `uv run tools did --p12 deploy/ait/private_key/CERTIFY_PKCS12/local.p12`).
-> - If you ever replace or restore `local.p12` from backup, simply re-run `./scripts/deploy.sh ait` to re-synchronize `.env` and restart containers cleanly.
+> - Do not query `.id` alone to determine the signing key; as explained in [Section 3.D](#d-how-certify_did-and-keystore-key-derivation-work), `.id` reflects the configured `CERTIFY_DID` while `.verificationMethod[0].publicKeyMultibase` is the key Certify signs with.
+> - If you restore `local.p12` and the database from backup, run `./scripts/deploy.sh ait` again. It checks `CERTIFY_DID` against the restored key.
 
 ### Step 5: Post-Deployment Engine Sanity Check (Without Integration)
 To verify that Inji Certify itself is healthy and operational before connecting wallets or issuing credentials, run the following standalone sanity checks:
@@ -432,7 +404,7 @@ To verify that Inji Certify itself is healthy and operational before connecting 
    ```
    *Validates 4 essential engine checkpoints:*
    - `[1/4] System Health & Database`: Reads `/actuator/health`. This step is soft: it never fails the test. Without a token Certify answers `Full authentication is required` (HTTP 200), not `UP`, and the step only notes that the actuator answers ([section 7.A](#a-where-the-files-are-and-how-long-theyre-kept)).
-   - `[2/4] Cryptographic Identity & Public Keys`: Verifies keystore loading, extracts live `did:key`, confirms it matches `CERTIFY_DID` in `.env`, and checks public JWKS.
+   - `[2/4] Cryptographic Identity & Public Keys`: Fails when Certify lists no signing key, when its ID isn't that key's, or when the public JWKS is empty.
    - `[3/4] OpenID4VCI Discovery & Registered VCs`: Confirms discovery metadata is served and verifies registered credentials (`ait-student-id`, `ait-transcript`).
    - `[4/4] Status List Revocation Registry`: Confirms W3C Bitstring / StatusList2021 endpoint returns HTTP 200 OK.
 
@@ -658,4 +630,4 @@ Locally: part A prints `PASS`, and `docker volume ls` lists `vc-stack_certify-lo
 | **`docker compose logs service` empty** | Service in Compose is named `certify`, not `service` | Query the correct service name: `docker compose logs certify`. |
 | **`POST .../credential` returns 500** | Missing request body on Spring `@RequestBody` | Pass JSON headers and body: `-H "Content-Type: application/json" -d '{}'`. |
 | **Template Sync failed** | Database was not ready or credentials JSON syntax error | Check `docker compose logs template-sync`. Verify JSON files in `deploy/ait/certify/credentials/`. |
-| **Signature verification fails** | Verifier cannot resolve `did:key` or schema mismatch | Ensure `CERTIFY_DID` in `.env` matches the key loaded in Certify's keystore. |
+| **Signature verification fails** | Verifier cannot resolve `did:key` or schema mismatch | Run `scripts/smoke-test-certify.sh`: its step 2 fails when `CERTIFY_DID` isn't the signing key's ID. `scripts/deploy.sh` corrects it. |

@@ -119,15 +119,15 @@ deploy/ait/
 ```
 
 ### 6. Keystore Custody, Automatic DID Synchronization & Invariance (`did:key`)
-- Inji Certify signs all credentials using the Ed25519 private key in `deploy/<tenant>/private_key/CERTIFY_PKCS12/local.p12`.
+- Inji Certify signs all credentials with an Ed25519 key that it creates in its database at its first start, encrypted with a master key in `deploy/<tenant>/private_key/CERTIFY_PKCS12/local.p12`.
 - **Automated Lifecycle (`deploy.sh`)**: The deployment runner `./scripts/deploy.sh <tenant>` automatically checks if `local.p12` exists:
   - If missing on Day-0, it auto-generates a fresh Ed25519 keystore with proper `0644` permissions.
-  - It extracts the derived `did:key` (via `tools did --p12`) and automatically synchronizes `CERTIFY_DID` into `.env`.
-- **Direct Keystore Reading (`template-sync`)**: The database synchronizer mounts `local.p12` into `/app/keys/CERTIFY_PKCS12/local.p12:ro`, automatically extracting the live `did:key` and seeding PostgreSQL without manual copy-pasting.
+  - Once Certify runs, it reads the signing key's ID from `/.well-known/did.json`. If `CERTIFY_DID` in `.env` is another ID, it writes the right one and starts `template-sync` and Certify again.
+- **Credential configurations (`template-sync`)**: It writes `CERTIFY_DID` into every credential configuration in PostgreSQL.
 
 > [!CAUTION]
 > **Strict Immutability Invariant:** Once credentials have been issued to students, **`local.p12` and `CERTIFY_DID` must NEVER be changed, regenerated, or deleted**.
-> In W3C VCDM, the signature is cryptographically bound to the issuer `did:key`. If the key or DID changes, **ALL existing credentials become permanently unverifiable** across all external wallets and verifiers worldwide. Always back up `local.p12` and `.env` securely!
+> In W3C VCDM, the signature is cryptographically bound to the issuer `did:key`. If the key or DID changes, **ALL existing credentials become permanently unverifiable** across all external wallets and verifiers worldwide. Always back up the database volume, `local.p12` and `.env` together, securely: the signing key is in the database, and only `local.p12` decrypts it.
 
 ---
 
@@ -159,7 +159,7 @@ The unified deployment script `scripts/deploy.sh` streamlines provisioning into 
 # Deploy with a specific image tag and tenant (e.g. ait)
 ./scripts/deploy.sh ait
 ```
-- **Keystore Auto-Provisioning & DID Synchronization**: Checks for `deploy/<tenant>/private_key/CERTIFY_PKCS12/local.p12`. If missing on initial Day-0 setup, it automatically generates the Ed25519 keystore. It extracts the multibase public key and automatically synchronizes `CERTIFY_DID` in `.env`.
+- **Keystore Auto-Provisioning & DID Synchronization**: Checks for `deploy/<tenant>/private_key/CERTIFY_PKCS12/local.p12`. If missing on initial Day-0 setup, it automatically generates the keystore. Once Certify runs, it makes sure `CERTIFY_DID` in `.env` is the ID of the key Certify signs with.
 - **`.env` Validation**: Runs `scripts/check-env.sh` to ensure all keys defined in `.env.example` are present and critical endpoints are non-empty. Accepts either `INSTALLATION` or `TENANT`.
 - **Tag & Tenant Synchronization**: Safely updates `IMAGE_TAG=<tag>` and `INSTALLATION=<tenant>` inside `.env` using inode-preserving stream writes (preventing stale Docker bind mounts).
 - **Service Pull & Startup**: Pulls tagged GHCR images and starts services using Docker Compose.

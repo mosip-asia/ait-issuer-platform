@@ -6,8 +6,8 @@
 # (COMPOSE_FILE=compose.yaml:compose.mock.yaml). Each step converges, so a half-finished start can be run again:
 #   1. refuses unless Certify trusts the local Keycloak (the code Mimoto exchanges must never reach another server);
 #   2. generates Mimoto's client keystore once (deploy/<installation>/mimoto/, git-ignored);
-#   3. writes Certify's live DID into .env when .env holds another one (the placeholder, or a key deploy.sh read
-#      from the keystore before Certify replaced it);
+#   3. writes Certify's live DID into .env when .env holds another one (the placeholder, if the stack was started
+#      without deploy.sh);
 #   4. builds the ait-mimoto image from this checkout, then starts compose.mimoto.yaml beside the stack: Compose
 #      recreates what step 3 or .env changed (template-sync, Certify) and the VDR, which gains Mimoto's files under
 #      /templates/;

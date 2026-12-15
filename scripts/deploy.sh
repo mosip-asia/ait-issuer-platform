@@ -126,13 +126,13 @@ if [ ! -f .env ]; then
   exit 1
 fi
 
-# 1b. Synchronize Keystore & CERTIFY_DID in .env
+# 1b. Certify's keystore. The key generated here never signs: Certify adds its own keys to this file and signs with one
+# it creates in its database. So the issuer's ID, CERTIFY_DID, comes from the running Certify (step 6b), not from here.
 KEYSTORE_DIR="deploy/${INSTALLATION}/private_key/CERTIFY_PKCS12"
 KEYSTORE_FILE="${KEYSTORE_DIR}/local.p12"
 
 if [ ! -f "$KEYSTORE_FILE" ]; then
-  log_info "No signing keystore found at ${KEYSTORE_FILE}."
-  log_info "Auto-generating initial Ed25519 signing keypair for ${INSTALLATION}..."
+  log_info "No keystore found at ${KEYSTORE_FILE}. Generating one for ${INSTALLATION}..."
   mkdir -p "$KEYSTORE_DIR"
   if [ -x ".venv/bin/tools" ]; then
     .venv/bin/tools did --generate "$KEYSTORE_FILE" >/dev/null 2>&1 || true
@@ -142,28 +142,6 @@ if [ ! -f "$KEYSTORE_FILE" ]; then
     python3 src/tools/did.py --generate "$KEYSTORE_FILE" >/dev/null 2>&1 || true
   elif command -v docker >/dev/null 2>&1; then
     docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/work" -w /work "ghcr.io/mosip-asia/ait-vc:${IMAGE_TAG:-latest}" tools did --generate "$KEYSTORE_FILE" >/dev/null 2>&1 || true
-  fi
-fi
-
-if [ -f "$KEYSTORE_FILE" ]; then
-  DERIVED_DID=""
-  if [ -x ".venv/bin/tools" ]; then
-    DERIVED_DID="$(.venv/bin/tools did --p12 "$KEYSTORE_FILE" 2>/dev/null || true)"
-  elif command -v uv >/dev/null 2>&1; then
-    DERIVED_DID="$(uv run tools did --p12 "$KEYSTORE_FILE" 2>/dev/null || true)"
-  elif command -v python3 >/dev/null 2>&1 && [ -f "src/tools/did.py" ]; then
-    DERIVED_DID="$(python3 src/tools/did.py --p12 "$KEYSTORE_FILE" 2>/dev/null || true)"
-  elif command -v docker >/dev/null 2>&1; then
-    DERIVED_DID="$(docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/work" -w /work "ghcr.io/mosip-asia/ait-vc:${IMAGE_TAG:-latest}" tools did --p12 "$KEYSTORE_FILE" 2>/dev/null || true)"
-  fi
-
-  if [ -n "$DERIVED_DID" ]; then
-    CURRENT_ENV_DID="$(grep -E '^[[:space:]]*CERTIFY_DID=' .env 2>/dev/null | cut -d '=' -f2 | tr -d ' "\r' || true)"
-    if [ "$CURRENT_ENV_DID" != "$DERIVED_DID" ]; then
-      log_info "Synchronizing CERTIFY_DID in .env with live keystore: ${DERIVED_DID}"
-      update_env_var ".env" "CERTIFY_DID" "$DERIVED_DID"
-    fi
-    export CERTIFY_DID="$DERIVED_DID"
   fi
 fi
 
@@ -248,7 +226,6 @@ log_ok "certify_reader is up to date."
 # 6. Wait for Inji Certify to initialize
 log_info "Waiting for Inji Certify issuer engine to initialize at ${CERTIFY_URL}..."
 TIMEOUT="${DEPLOY_TIMEOUT:-180}"
-ELAPSED=0
 
 check_ready() {
   local code
@@ -286,22 +263,57 @@ check_ready() {
   return 1
 }
 
-while [ "$ELAPSED" -lt "$TIMEOUT" ]; do
-  if check_ready; then
-    log_ok "Inji Certify is ready (elapsed: ${ELAPSED}s)!"
-    break
-  fi
-  sleep 5
-  ELAPSED=$((ELAPSED + 5))
-  if [ $((ELAPSED % 15)) -eq 0 ]; then
-    log_info "Still waiting for Certify to become ready (${ELAPSED}/${TIMEOUT}s)..."
-  fi
-done
+wait_for_certify() {
+  local elapsed=0
+  until check_ready; do
+    if [ "$elapsed" -ge "$TIMEOUT" ]; then
+      log_err "Inji Certify failed to become ready within ${TIMEOUT}s. Recent logs:"
+      docker compose logs --tail 50 certify
+      exit 1
+    fi
+    sleep 5
+    elapsed=$((elapsed + 5))
+    if [ $((elapsed % 15)) -eq 0 ]; then
+      log_info "Still waiting for Certify to become ready (${elapsed}/${TIMEOUT}s)..."
+    fi
+  done
+  log_ok "Inji Certify is ready (elapsed: ${elapsed}s)!"
+}
+wait_for_certify
 
-if [ "$ELAPSED" -ge "$TIMEOUT" ]; then
-  log_err "Inji Certify failed to become ready within ${TIMEOUT}s. Recent logs:"
-  docker compose logs --tail 50 certify
-  exit 1
+# 6b. The issuer's ID. CERTIFY_DID must be the ID of the key Certify signs with, or verifiers reject what it issues.
+# Certify creates that key in its database at its first start (or after --wipe) and lists it in did.json a little after
+# it first answers. When .env holds another ID, template-sync and Certify start again with the right one.
+signing_key_id() {
+  curl -skfL --max-time 10 "${CERTIFY_URL}/.well-known/did.json" 2>/dev/null \
+    | jq -r '.verificationMethod[0].publicKeyMultibase // empty | "did:key:" + .' 2>/dev/null || true
+}
+
+wait_for_signing_key() {  # sets LIVE_DID
+  local elapsed=0
+  until LIVE_DID="$(signing_key_id)" && [ -n "$LIVE_DID" ]; do
+    if [ "$elapsed" -ge "$TIMEOUT" ]; then
+      log_err "Certify listed no signing key in did.json within ${TIMEOUT}s. Recent logs:"
+      docker compose logs --tail 50 certify
+      exit 1
+    fi
+    sleep 5
+    elapsed=$((elapsed + 5))
+  done
+}
+
+log_info "Reading the ID of the key Certify signs with..."
+wait_for_signing_key
+ENV_DID="$(grep -E '^[[:space:]]*CERTIFY_DID=' .env | cut -d '=' -f2 | tr -d ' "\r' || true)"
+if [ "$ENV_DID" = "$LIVE_DID" ]; then
+  log_ok "CERTIFY_DID is the signing key's ID."
+else
+  log_warn "CERTIFY_DID in .env is ${ENV_DID}, but Certify signs with ${LIVE_DID}."
+  log_info "Writing the signing key's ID to .env and starting template-sync and Certify again..."
+  update_env_var ".env" "CERTIFY_DID" "$LIVE_DID"
+  docker compose up -d
+  wait_for_certify
+  wait_for_signing_key
 fi
 
 # 7. Run post-deployment smoke test

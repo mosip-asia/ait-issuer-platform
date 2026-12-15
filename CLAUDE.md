@@ -81,6 +81,7 @@ python3 tests/test_inji_web_vc_readiness.py
 .venv/bin/python src/portal/test_all_credentials.py # the same
 python3 tests/test_print_check.py
 python3 tests/test_revoke_check.py
+python3 tests/test_smoke_certify.py
 .venv/bin/python src/gateway/tests/test_credential_types.py
 .venv/bin/python src/gateway/tests/test_evaluations.py
 bash scripts/check-data-guard.sh
@@ -98,6 +99,7 @@ bash scripts/check-data-guard.sh
 - `compose.verify.yaml`: Inji Verify UI and verification backend.
 - `compose.trust.yaml`: VDR schema context registry and VCGA issuer catalog.
 - `compose.traefik.yaml`: Ingress router for local/dev domain routing.
+- `compose.portal.yaml`: The Portal on a server, behind a shared password. Local stacks use `demo-app` in `compose.mock.yaml`.
 - `compose.mimoto.yaml`: Local only, never CD: `ait-mimoto` (the Wallet's printer: Mimoto 0.21 with three changes, `src/mimoto/README.md`) beside the local stack. Start it with `scripts/mimoto-up.sh`; check a print with `scripts/print-check.sh`.
 
 ### Day-0 Deployment Guides:
