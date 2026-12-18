@@ -1,0 +1,6 @@
+<!-- Certify's logging config: Spring Boot's own, nothing added. certify-default.properties points logging.config here,
+     because Certify's jar carries a logback.xml (kernel-keymanager's) that would otherwise win over the logging.*
+     settings there. -->
+<configuration>
+  <include resource="org/springframework/boot/logging/logback/base.xml"/>
+</configuration>

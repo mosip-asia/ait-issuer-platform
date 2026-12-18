@@ -16,6 +16,12 @@ networks:
   certify-network:
     name: ${COMPOSE_PROJECT_NAME}-certify-net
 
+volumes:
+  # Named per Installation, like the database's, so every Compose entry point reaches the same volume and two
+  # Installations on one host never share one. deploy.sh --wipe (down -v) deletes it with the database.
+  certify-logs:
+    name: ${COMPOSE_PROJECT_NAME}_certify-logs_${INSTALLATION}
+
 services:
   certify:
     build:
@@ -51,9 +57,18 @@ services:
       - SPRING_CONFIG_NAME=certify
     volumes:
       - ./deploy/base/certify-default.properties:/home/mosip/config/certify-default.properties
+      - ./deploy/base/certify-logback.xml:/home/mosip/config/certify-logback.xml
       - ./deploy/${INSTALLATION}/certify/certify-installation.properties:/home/mosip/config/certify-installation.properties
       - ./deploy/${INSTALLATION}/private_key/CERTIFY_PKCS12:/home/inji/CERTIFY_PKCS12
       - ./deploy/${INSTALLATION}/certify/vp_request_config.json:/home/mosip/config/vp_request_config.json
+      # The application log and Tomcat's access log (certify-default.properties), written as root (user: root above).
+      - certify-logs:/var/log/certify
+    # Docker's own copy of the console log, size-limited so it can't fill the disk.
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "5"
     depends_on:
       database:
         condition: service_healthy
