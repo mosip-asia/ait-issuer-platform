@@ -1,0 +1,4 @@
+# The Portal's tests and their helpers stay out of the images built from this context (docker/Dockerfile.ait-vc copies
+# src/ whole). CI runs them on the host; compose.mock.yaml bind-mounts ./src/portal for local runs, which this doesn't touch.
+src/portal/test_*.py
+src/portal/ledger_test_*.py

@@ -1,7 +1,7 @@
 """Every installation's sign-in identities match its adapter CSV: one Keycloak user per CSV row, with the row's `id`
 as username, plus the smoke's unknown persona, which signs in but has no row; and the smoke personas among them.
-Every installation's Portal settings file sets a valid time zone, Certify's URLs, and searchable fields equal to the fields Certify
-indexes for that installation.
+Every installation's Portal settings file sets a valid time zone, Certify's URLs, and the database settings for the
+reader role, without its password.
 
 Host only, no Docker. Run: python3 tests/test_installations.py
 """
@@ -18,7 +18,7 @@ INSTALLATIONS = REPO_ROOT / "deploy"
 NAMES = sorted(p.parent.name for p in INSTALLATIONS.glob("*/smoke.json"))
 
 sys.path.insert(0, str(REPO_ROOT / "src"))
-from portal import certify_client, times  # noqa: E402
+from portal import certify_client, ledger, times  # noqa: E402
 
 
 def csv_ids(installation: str) -> list[str]:
@@ -89,20 +89,12 @@ def test_every_installations_portal_sets_certifys_urls() -> None:
             certify_client.required_url(setting, portal_settings(installation).get(setting))
 
 
-def indexed_fields(installation: str) -> list[str]:
-    """The names of the installation's mosip.certify.indexed-mappings.* properties: the fields Certify can search."""
-    prefix = "mosip.certify.indexed-mappings."
-    lines = (INSTALLATIONS / installation / "certify" / "certify-installation.properties").read_text(encoding="utf-8")
-    return [line.split("=", 1)[0][len(prefix):] for line in lines.splitlines() if line.startswith(prefix)]
-
-
-def test_every_installations_portal_searches_exactly_the_fields_certify_indexes() -> None:
+def test_every_installations_portal_reads_the_ledger_as_the_reader_role_and_keeps_its_password_out() -> None:
     for installation in NAMES:
-        fields = certify_client.searchable_fields(portal_settings(installation).get(certify_client.FIELDS_SETTING))
-        indexed = indexed_fields(installation)
-        assert indexed, installation
-        assert sorted(fields) == sorted(indexed), (installation, fields, indexed)
-        assert len(fields) == len(set(fields)), (installation, fields)
+        settings = portal_settings(installation)
+        assert ledger.PASSWORD_SETTING not in settings, (installation, "the password belongs in .env")
+        connect = ledger.connection_settings({**settings, ledger.PASSWORD_SETTING: "from .env"})
+        assert connect["user"] == ledger.READER and connect["dbname"] == ledger.DATABASE, (installation, connect)
 
 
 if __name__ == "__main__":

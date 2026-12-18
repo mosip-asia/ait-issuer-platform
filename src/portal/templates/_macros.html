@@ -41,3 +41,73 @@
   {% endfor %}
 </svg>
 {% endmacro %}
+
+{% macro state_badge(state) %}
+{% if state == REVOKED %}
+<span class="badge badge-rejected">{{ icon('x-circle', 13) }} Revoked</span>
+{% elif state == ACTIVE %}
+<span class="badge badge-approved">{{ icon('check-circle', 13) }} Active</span>
+{% else %}
+<span class="badge">Not revocable</span>
+{% endif %}
+{% endmacro %}
+
+{% macro sortable_tables() %}
+<style>
+  table.sortable th[data-sortable] { cursor: pointer; user-select: none; }
+  table.sortable th[aria-sort="ascending"]::after { content: " \25B2"; }
+  table.sortable th[aria-sort="descending"]::after { content: " \25BC"; }
+</style>
+<script>
+  // Sorting works on the rows already on the page: nothing goes back to the server. A cell's data-sort, when it has
+  // one, sorts in place of its text.
+  (function () {
+    Array.prototype.forEach.call(document.querySelectorAll('table.sortable'), function (table) {
+      Array.prototype.forEach.call(table.querySelectorAll('th[data-sortable]'), function (th) {
+        th.addEventListener('click', function () {
+          var col = th.cellIndex;
+          var asc = th.getAttribute('aria-sort') !== 'ascending';
+          Array.prototype.forEach.call(table.querySelectorAll('th'), function (h) { h.removeAttribute('aria-sort'); });
+          th.setAttribute('aria-sort', asc ? 'ascending' : 'descending');
+          var body = table.tBodies[0];
+          var key = function (tr) { var td = tr.cells[col]; return td.getAttribute('data-sort') || td.textContent.trim(); };
+          var rows = Array.prototype.slice.call(body.rows);
+          rows.sort(function (a, b) { var x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * (asc ? 1 : -1); });
+          rows.forEach(function (tr) { body.appendChild(tr); });
+        });
+      });
+    });
+  })();
+</script>
+{% endmacro %}
+
+{% macro registrar_nav(current) %}
+<nav class="staff-nav">
+  {% for href, label in (("/registrar", "Requests and search"), ("/registrar/credentials", "All credentials")) %}
+  {% if href == current %}<strong aria-current="page">{{ label }}</strong>{% else %}<a href="{{ href }}">{{ label }}</a>{% endif %}
+  {% endfor %}
+</nav>
+{% endmacro %}
+
+{# Why a read of issued credentials shows nothing: stopped says what didn't happen, not_meaning what that isn't. #}
+{% macro read_errors(certify_error, certify_refused, ledger_error, stopped, not_meaning) %}
+{% if certify_error %}
+<p class="error">Couldn't reach Certify, so {{ stopped }}. This doesn't mean {{ not_meaning }}. Try again in a minute. ({{ certify_error }})</p>
+{% endif %}
+{% if certify_refused %}
+<p class="error">Certify answered with an error, so nothing is listed. This doesn't mean {{ not_meaning }}. Certify's answer: {{ certify_refused }}</p>
+{% endif %}
+{% if ledger_error %}
+<p class="error">The credential list can't be read right now, so {{ stopped }}. This doesn't mean {{ not_meaning }}. Try again in a minute.</p>
+{% endif %}
+{% endmacro %}
+
+{# The Newer and Older links of a paged list: the page's route and query, and the cursors either side. #}
+{% macro pager(route, query, older, newer) %}
+{% if older or newer %}
+<p class="pager">
+  {% if newer %}<a href="{{ route }}?{{ query|with_cursor(newer)|urlencode }}">Newer</a>{% endif %}
+  {% if older %}<a href="{{ route }}?{{ query|with_cursor(older)|urlencode }}">Older</a>{% endif %}
+</p>
+{% endif %}
+{% endmacro %}

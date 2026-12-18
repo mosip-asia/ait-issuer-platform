@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from portal import certify_client, db, fixtures, times
+from portal import certify_client, credentials, db, fixtures, times
 
 STATUS_PENDING = "pending"
 STATUS_APPROVED = "approved"
@@ -42,7 +42,7 @@ class RequestWorkflowError(Exception):
 def list_transcripts(registration_no: str) -> list[dict[str, Any]]:
     """Every transcript Certify issued for this registration number, newest first, each marked revoked or not."""
     rows = certify_client.search(TRANSCRIPT_TYPE, TRANSCRIPT_FIELD, registration_no)
-    certify_client.fill_row_states(rows)
+    credentials.fill_row_states(rows)
     for row in rows:
         row["revoked"] = row["state"] == certify_client.REVOKED
     rows.sort(key=lambda r: r.get("issueDate", ""), reverse=True)

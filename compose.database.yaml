@@ -21,6 +21,8 @@ services:
     environment:
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      # certify_reader's password: scripts/deploy.sh sets it with deploy/base/certify_reader.sql, run in this container.
+      - CERTIFY_DB_PASSWORD=${CERTIFY_DB_PASSWORD}
     volumes:
       - ./deploy/base/certify_init.sql:/docker-entrypoint-initdb.d/01_certify_init.sql
       - ./deploy/base/verify_init.sql:/docker-entrypoint-initdb.d/02_verify_init.sql

@@ -34,6 +34,14 @@ def ledger_issue_date(value: str) -> datetime:
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
 
+def ledger_timestamp(value: datetime) -> datetime:
+    """The ledger table's issuance_date, in UTC. The column is a TIMESTAMP that Certify writes in UTC, so it comes
+    without a zone. One with a zone is refused: the column is no longer what Certify 0.14 writes."""
+    if value.tzinfo is not None:
+        raise ValueError(f"ledger issuance_date with a zone: {value!r}")
+    return value.replace(tzinfo=timezone.utc)
+
+
 def sort_value(dt: datetime) -> str:
     """A time as a fixed-width UTC string, so the page can sort issue dates by instant and not by displayed text."""
     return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds")
