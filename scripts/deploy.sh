@@ -219,7 +219,8 @@ fi
 log_info "Tearing down existing stack..."
 if [ "$WIPE_FLAG" = true ]; then
   log_warn "Wiping database and volumes (--wipe specified)..."
-  docker compose down -v --remove-orphans
+  # Every profile, or down -v keeps the volumes of profiled services, such as the Portal's portal-db.
+  docker compose --profile '*' down -v --remove-orphans
 else
   docker compose down --remove-orphans
 fi
@@ -228,9 +229,8 @@ fi
 log_info "Starting compose services..."
 docker compose up -d --remove-orphans
 
-# 5b. The Portal's read-only database role, on every run: deploy/base/certify_reader.sql creates certify_reader when
-# missing and sets its password (CERTIFY_DB_PASSWORD, which Compose passes to the database container) and its grants,
-# on a fresh or an existing database. scripts/reader-role-check.sh checks it.
+# 5b. The Portal's read-only database role, on every run: certify_reader.sql also sets its password, so a changed
+# CERTIFY_DB_PASSWORD reaches an existing database.
 log_info "Waiting for the database to be healthy..."
 if ! docker compose up -d --wait database; then
   log_err "The database did not become healthy. Recent logs:"

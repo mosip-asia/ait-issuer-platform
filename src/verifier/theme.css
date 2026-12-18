@@ -8,9 +8,8 @@ body,
 body.ait_theme,
 [class*="ait_theme"],
 .default_theme {
-  /* Brand Primary Colors */
-  --iv-primary-color: #0f766e;              /* Teal 700 */
-  --iv-logo-start-color: #0d9488;           /* Teal 600 */
+  --iv-primary-color: #0f766e;
+  --iv-logo-start-color: #0d9488;
   --iv-horizontal-line: #0f766e;
   --iv-active-tab-background: #0f766e;
   --iv-active-tab-text: #ffffff;
@@ -18,17 +17,15 @@ body.ait_theme,
   --iv-inactive-tab-background: #ffffff;
   --iv-document-icon: #0f766e;
 
-  /* Backgrounds & Text */
   --iv-background-color: #ffffff;
-  --iv-page-background-color: #f8fafc;       /* Slate 50 */
+  --iv-page-background-color: #f8fafc;
   --iv-white-text: #ffffff;
-  --iv-header-background-color: #f0fdfa;     /* Teal 50 */
-  --iv-header-label-text: #0f172a;           /* Slate 900 */
-  --iv-header-description-text: #475569;     /* Slate 600 */
+  --iv-header-background-color: #f0fdfa;
+  --iv-header-label-text: #0f172a;
+  --iv-header-description-text: #475569;
   --iv-verificationMethodTabs-bg-color: #ffffff;
   --iv-arrow-background: #f0fdfa;
 
-  /* Stepper & Navigation */
   --iv-stepper-background: #f8fafc;
   --iv-stepper-label: #64748b;
   --iv-stepper-description: #334155;
@@ -38,7 +35,6 @@ body.ait_theme,
   --iv-sortBy-border: #e2e8f0;
   --iv-sortBy-text: #334155;
 
-  /* Status Verdicts */
   --iv-success: #ecfdf5;
   --iv-successText: #059669;
   --iv-successBorder: #a7f3d0;
@@ -58,14 +54,12 @@ body.ait_theme,
   --iv-revokedText: #be185d;
   --iv-revokedBorder: #fbcfe8;
 
-  /* Camera & Scanner UI */
   --iv-gradient-scanning-line: linear-gradient(90deg, #0f766e, #14b8a6 50%, #2dd4bf);
   --iv-camera-denied-label-color: #0f172a;
   --iv-camera-denied-description-color: #64748b;
   --iv-upload-description: #64748b;
   --iv-qr-code-timer: #64748b;
 
-  /* Footer & Copyrights */
   --iv-copyrights-text: #94a3b8;
   --iv-copyrights-border: #e2e8f0;
   --iv-disabledTab-bg: #e2e8f0;
@@ -84,7 +78,6 @@ body.ait_theme,
   background-image: linear-gradient(90deg, #ff530014, #fb510314 16%, #f04c0f14 31%, #de432214 46%, #c5363c14 61%, #a4265f14 75%, #7c138914 90%, #5b03ad14);
 }
 
-/* Header customization */
 header {
   border-bottom: 1px solid #e2e8f0 !important;
   box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.05);

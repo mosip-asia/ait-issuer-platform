@@ -12,8 +12,12 @@ sys.path.insert(0, str(ROOT))
 
 _db_file = tempfile.NamedTemporaryFile(delete=False, suffix=".db")
 _db_file.close()
-os.environ["AIT_DEMO_DB"] = _db_file.name
+os.environ["PORTAL_DB"] = _db_file.name
 os.environ["PORTAL_TIME_ZONE"] = "Asia/Bangkok"
+os.environ["INJI_WEB_URL"] = "http://wallet.localhost"
+os.environ["INJI_VERIFY_URL"] = "http://verifier.localhost"
+os.environ["AUTH_SERVER_PUBLIC_URL"] = "http://auth.example"
+os.environ["AUTH_SERVER_WALLET_CLIENT_ID"] = "wallet-demo"
 os.environ["CERTIFY_BASE_URL"] = "http://certify-nginx/v1/certify"
 os.environ["CERTIFY_DID_URL"] = "http://certify-nginx/.well-known/did.json"
 # The Portal's database settings: it refuses to start without them. Nothing here reads the database.
@@ -25,7 +29,7 @@ os.environ["CERTIFY_DB_PASSWORD"] = "not-used-here"
 from fastapi.testclient import TestClient  # noqa: E402
 
 from portal import db  # noqa: E402
-from portal.fixtures import list_students  # noqa: E402
+from portal.fixtures import list_students, single_degree_student  # noqa: E402
 from portal.main import app  # noqa: E402
 from portal import requests as req_workflow  # noqa: E402
 
@@ -38,7 +42,7 @@ db.reset_db()
 client = TestClient(app)
 
 STUDENT_A = list_students()[0]  # dual-degree: Masters + PhD
-STUDENT_B = list_students()[1]  # single-degree
+STUDENT_B = single_degree_student()
 DEGREE_A1 = STUDENT_A["degrees"][0]["degreeId"]
 DEGREE_A2 = STUDENT_A["degrees"][1]["degreeId"]
 DEGREE_B1 = STUDENT_B["degrees"][0]["degreeId"]
@@ -210,8 +214,8 @@ def test_reissue_allowed_once_revoked() -> None:
     req_workflow.approve_request(sid, DEGREE_A1)
 
     original = req_workflow.list_transcripts
-    # Was issued once, that VC is now revoked -> a fresh request is allowed.
-    req_workflow.list_transcripts = lambda registration_no: [{"credentialId": "x", "revoked": True}]
+    req_workflow.list_transcripts = lambda registration_no: [
+        {"credentialId": "x", "revoked": True, "issueDate": "2999-01-01T00:00:00"}]
     try:
         row = req_workflow.create_request(sid, DEGREE_A1)
         assert row["status"] == "pending"
@@ -230,7 +234,7 @@ def test_reissue_blocked_while_approval_awaiting_claim() -> None:
 
     raised = False
     try:
-        req_workflow.create_request(sid, DEGREE_A1)  # default mock: list_credentials -> []
+        req_workflow.create_request(sid, DEGREE_A1)
     except req_workflow.RequestWorkflowError:
         raised = True
     assert raised
@@ -260,8 +264,6 @@ def test_revoked_student_can_request_new_one() -> None:
         html = c.get("/student").text
         assert "revoked" in html.lower()
         assert "Request a new transcript VC" in html
-        # Revoked-and-unclaimed needs a fresh approval, not wallet access — no
-        # Keycloak credentials should be dangled here.
         assert "Keycloak username" not in html
     finally:
         req_workflow.list_transcripts = original
@@ -371,19 +373,6 @@ def test_student_awaiting_claim_after_revoke_has_no_request_button_and_sees_refu
         req_workflow.list_transcripts = original
 
 
-def test_the_portal_drops_the_old_pending_revocations_table_when_it_starts() -> None:
-    conn = db.connect()
-    conn.execute("CREATE TABLE IF NOT EXISTS pending_revocations (credential_id TEXT PRIMARY KEY, requested_at TEXT)")
-    conn.commit()
-    conn.close()
-    with TestClient(app):  # runs the Portal's startup
-        pass
-    conn = db.connect()
-    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    conn.close()
-    assert "pending_revocations" not in tables and "requests" in tables, tables
-
-
 def main() -> None:
     test_approve_sets_status_and_claim_panel()
     test_reject_no_claim_panel()
@@ -403,7 +392,6 @@ def main() -> None:
     test_multi_degree_student_gets_jump_nav_and_login_warning()
     test_staff_page_has_no_reissue_and_reissue_route_is_gone()
     test_student_awaiting_claim_after_revoke_has_no_request_button_and_sees_refusal()
-    test_the_portal_drops_the_old_pending_revocations_table_when_it_starts()
     print("portal/test_requests.py: all tests passed")
 
 

@@ -25,7 +25,7 @@
 
 {% if degree_views|length > 1 %}
 <nav class="subtitle" style="margin:0 0 1rem;">Jump to: {% for view in degree_views %}<a href="#degree-{{ view.degree.degreeId }}">{{ view.degree.level }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</nav>
-{% set claimable = degree_views | selectattr('has_wallet_access') | list %}
+{% set claimable = degree_views | selectattr('shows_wallet_login') | list %}
 {% if claimable|length > 1 %}
 <p class="subtitle" style="margin:0 0 1.5rem;">You have Inji Web access for more than one degree below. Each uses its own Keycloak login, and switching straight from one to the other in the same tab gets refused with "already authenticated as different user". <a href="{{ claimable[0].claim_panel.keycloak_logout_url }}" target="_blank" rel="noopener">sign out here</a> in between.</p>
 {% endif %}
@@ -163,7 +163,7 @@
   <p class="subtitle" style="margin:0;">No transcript VCs issued yet.</p>
   {% endif %}
 
-  {% if claim_panel and view.has_wallet_access %}
+  {% if claim_panel and view.shows_wallet_login %}
   <h3 class="section-heading">{{ icon('key', 15) }} {{ "Claim" if view.needs_claim else "Access" }} your {{ degree.level }} credential</h3>
   {% if view.needs_claim %}
   <p>Open Inji Web, sign in with the Keycloak account below, and download your AIT Transcript VC for this degree.</p>

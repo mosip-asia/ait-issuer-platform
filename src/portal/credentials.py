@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from portal import certify_client, times
@@ -27,11 +27,15 @@ class StatusEntry:
 
 @dataclass(frozen=True)
 class CredentialRow:
-    configuration: str  # the configuration's published name
+    configuration_name: str
     credential_id: str | None  # Certify stores its row before signing, so a failed signing can leave none
-    issued: datetime  # aware, UTC
+    issued: datetime
     status: StatusEntry | None  # None: issued without a status entry, so not revocable
     indexed: dict[str, str] = field(default_factory=dict)  # indexed key to its text; the API source has none
+
+    def __post_init__(self) -> None:
+        if self.issued.utcoffset() != timedelta(0):
+            raise ValueError(f"credential issue time not UTC: {self.issued!r}")
 
 
 def tables(rows: list[CredentialRow], configurations: list[str]) -> list[dict]:
@@ -40,11 +44,11 @@ def tables(rows: list[CredentialRow], configurations: list[str]) -> list[dict]:
     in the order its rows came."""
     names = list(configurations)
     for row in rows:
-        if row.configuration not in names:
-            names.append(row.configuration)
+        if row.configuration_name not in names:
+            names.append(row.configuration_name)
     grouped = []
     for name in names:
-        table_rows = [row for row in rows if row.configuration == name]
+        table_rows = [row for row in rows if row.configuration_name == name]
         columns = sorted({key for row in table_rows for key in row.indexed})
         grouped.append({"name": name, "columns": columns, "rows": table_rows})
     return grouped
@@ -61,7 +65,7 @@ def search_rows(configuration: dict[str, str], field: str, value: str) -> list[C
     """certify_client.search() for one configuration, in the row shape. Certify's answer carries no indexed values."""
     return [
         CredentialRow(
-            configuration=configuration["name"],
+            configuration_name=configuration["name"],
             credential_id=answer["credentialId"],
             issued=times.ledger_issue_date(answer["issueDate"]),
             status=status_entry(answer),

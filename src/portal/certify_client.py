@@ -18,8 +18,6 @@ import httpx
 if TYPE_CHECKING:  # portal.credentials reads Certify through this module
     from portal.credentials import StatusEntry
 
-# Certify's API and its DID document, set in deploy/<installation>/portal.env. No default: the Portal refuses to start
-# without them (required_url).
 URL_SETTINGS = ("CERTIFY_BASE_URL", "CERTIFY_DID_URL")
 CERTIFY_BASE_URL = os.environ.get("CERTIFY_BASE_URL")
 CERTIFY_DID_URL = os.environ.get("CERTIFY_DID_URL")

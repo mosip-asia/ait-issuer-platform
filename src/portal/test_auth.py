@@ -12,8 +12,12 @@ sys.path.insert(0, str(ROOT))
 
 _db_file = tempfile.NamedTemporaryFile(delete=False, suffix=".db")
 _db_file.close()
-os.environ["AIT_DEMO_DB"] = _db_file.name
+os.environ["PORTAL_DB"] = _db_file.name
 os.environ["PORTAL_TIME_ZONE"] = "Asia/Bangkok"
+os.environ["INJI_WEB_URL"] = "http://wallet.localhost"
+os.environ["INJI_VERIFY_URL"] = "http://verifier.localhost"
+os.environ["AUTH_SERVER_PUBLIC_URL"] = "http://auth.example"
+os.environ["AUTH_SERVER_WALLET_CLIENT_ID"] = "wallet-demo"
 os.environ["CERTIFY_BASE_URL"] = "http://certify-nginx/v1/certify"
 os.environ["CERTIFY_DID_URL"] = "http://certify-nginx/.well-known/did.json"
 # The Portal's database settings: it refuses to start without them. Nothing here reads the database.

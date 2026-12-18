@@ -72,6 +72,7 @@ jobs:
             src/certify_template_sync/test_sync.py \
             src/verifier/test_verifier.py \
             tests/test_installations.py \
+            tests/test_configuration_contract.py \
             tests/test_backgrounds_ignored.py \
             tests/test_authorization_server.py \
             tests/test_inji_web_vc_readiness.py \

@@ -36,11 +36,9 @@ import httpx  # after print_check, which names the fix when the ait-vc image lac
 
 PORTAL = "http://portal.localhost"
 VERIFIER = "http://verifier.localhost/v1/verify/v2/vc-verification"
-REGISTRAR = "registrar-001"  # the Portal's registrar persona (src/portal/fixtures.py)
+REGISTRAR_PERSONA = "registrar-001"
 SEARCH_FIELD = "tokenSub"
-# The staff search looks in one configuration at a time: the transcript's, the one the check prints. Its type string, as
-# the Portal names a configuration (its credential_definition types, sorted and comma-joined).
-SEARCH_CONFIGURATION = "AitTranscriptCredential,VerifiableCredential"
+TRANSCRIPT_TYPES = "AitTranscriptCredential,VerifiableCredential"
 LIMIT = 70  # seconds from the Portal's answer to the Verifier's: the spec's bound for Certify's minute job
 RESTORE_LIMIT = 90  # the same for a restore, with more room: a slow job run shouldn't fail the check
 POLL = 5  # seconds between the Verifier's answers while waiting; each one fetches w3id.org's contexts
@@ -196,14 +194,14 @@ class Portal:
             raise StepFailed(step, f"the Portal didn't answer {method} {url}: {e!r}") from e
 
     def sign_in(self) -> None:
-        resp = self._call("search", "POST", "/registrar/login", data={"persona_id": REGISTRAR})
+        resp = self._call("search", "POST", "/registrar/login", data={"persona_id": REGISTRAR_PERSONA})
         if resp.status_code != 303:
-            raise StepFailed("search", f"signing in as {REGISTRAR} at {PORTAL} answered {resp.status_code}: "
+            raise StepFailed("search", f"signing in as {REGISTRAR_PERSONA} at {PORTAL} answered {resp.status_code}: "
                                        f"{resp.text[:200].strip()}. Is the Portal up? "
                                        "docker compose --profile portal-gateway up -d demo-app")
 
     def find(self, student: str, credential_id: str) -> dict:
-        search = {"configuration": SEARCH_CONFIGURATION, "field": SEARCH_FIELD, "value": student}
+        search = {"configuration": TRANSCRIPT_TYPES, "field": SEARCH_FIELD, "value": student}
         resp = self._call("search", "GET", "/registrar", params=search)
         form = status_form(resp.text, credential_id) if resp.status_code == 200 else None
         if not form:

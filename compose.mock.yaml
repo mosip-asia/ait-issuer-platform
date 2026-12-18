@@ -19,6 +19,10 @@ networks:
   certify-network:
     name: ${COMPOSE_PROJECT_NAME}-certify-net
 
+volumes:
+  portal-db:
+    name: ${COMPOSE_PROJECT_NAME}_portal-db_${INSTALLATION}
+
 services:
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.1
@@ -72,10 +76,12 @@ services:
       - INSTALLATION=${INSTALLATION}
       # certify_reader's password; the rest of the database settings are in portal.env.
       - CERTIFY_DB_PASSWORD=${CERTIFY_DB_PASSWORD}
+      - PORTAL_DB=/var/lib/portal/requests.db
     env_file:
       - ./deploy/${INSTALLATION}/authorization-server.env
       - ./deploy/${INSTALLATION}/portal.env
     volumes:
+      - portal-db:/var/lib/portal
       - ./src/portal:/app/src/portal
       - ./scripts:/app/scripts
       - ./deploy:/app/deploy

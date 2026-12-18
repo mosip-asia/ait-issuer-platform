@@ -6,7 +6,6 @@ from __future__ import annotations
 from datetime import datetime, timezone, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-# The Installation's time zone, an IANA name, set in deploy/<installation>/portal.env. No default.
 ZONE_SETTING = "PORTAL_TIME_ZONE"
 
 
@@ -56,5 +55,5 @@ def display(value: datetime | str | None, zone: tzinfo) -> str:
     """A time for staff and students to read, in the Installation's zone and labelled with its abbreviation."""
     if not value:
         return ""
-    dt = parse(value) if isinstance(value, str) else value  # a datetime comes from ledger_issue_date, always aware
+    dt = parse(value) if isinstance(value, str) else value
     return dt.astimezone(zone).strftime("%Y-%m-%d %H:%M %Z")

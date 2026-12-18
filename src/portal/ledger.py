@@ -15,12 +15,8 @@ import psycopg
 from portal import times
 from portal.credentials import CredentialRow, StatusEntry
 
-# Where the database is and who the Portal connects as, set in deploy/<installation>/portal.env, with psycopg's name for
-# each. No default: the Portal refuses to start without one (connection_settings).
 ENV_FILE_SETTINGS = {"CERTIFY_DB_HOST": "host", "CERTIFY_DB_NAME": "dbname", "CERTIFY_DB_USER": "user"}
-# The role's password, from .env through Compose's environment: (compose.mock.yaml), as POSTGRES_PASSWORD is.
 PASSWORD_SETTING = "CERTIFY_DB_PASSWORD"
-# The role deploy/base/certify_reader.sql creates, and the database it reads.
 READER, DATABASE = "certify_reader", "inji_certify"
 
 PAGE_SIZE = 100
@@ -78,15 +74,14 @@ def _text(value: str) -> str:
             f"ELSE {_scalar_text(value)} END")
 
 
-# Each indexed key and its text, as one JSON object.
-_INDEXED_TEXT = f"(SELECT jsonb_object_agg(key, {_text('value')}) FROM jsonb_each(indexed_attributes))"
+_INDEXED_TEXT_OBJECT_SQL = f"(SELECT jsonb_object_agg(key, {_text('value')}) FROM jsonb_each(indexed_attributes))"
 
 
 def _row(record: tuple, configurations: Mapping[str, str]) -> CredentialRow:
     _, credential_id, issuance_date, credential_type, indexed, status_details = record
     entry = status_details[0] if status_details else None
     return CredentialRow(
-        configuration=configurations.get(credential_type) or f"{UNKNOWN_CONFIGURATION} ({credential_type})",
+        configuration_name=configurations.get(credential_type) or f"{UNKNOWN_CONFIGURATION} ({credential_type})",
         credential_id=credential_id,
         issued=times.ledger_timestamp(issuance_date),
         status=None if entry is None else StatusEntry(entry["status_list_credential_id"], entry["status_list_index"],
@@ -136,7 +131,7 @@ def read_page(settings: Mapping[str, str], configurations: Mapping[str, str], cu
         conditions.append(f"(issuance_date, id) {'>' if going_newer else '<'} (%(at)s, %(id)s)")
         params.update(at=cursor.issued, id=cursor.row_id)
     direction = "ASC" if going_newer else "DESC"
-    query = (f"SELECT id, credential_id, issuance_date, credential_type, {_INDEXED_TEXT}, credential_status_details "
+    query = (f"SELECT id, credential_id, issuance_date, credential_type, {_INDEXED_TEXT_OBJECT_SQL}, credential_status_details "
              "FROM certify.ledger" + (" WHERE " + " AND ".join(conditions) if conditions else "")
              + f" ORDER BY issuance_date {direction}, id {direction} LIMIT {PAGE_SIZE + 1}")
     records = _fetch(settings, query, params)
