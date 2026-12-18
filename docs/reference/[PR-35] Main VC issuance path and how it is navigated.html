@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Main VC issuance path and how it is navigated</title>
+<meta name="claude:search" content="A beginner's guide to where the Inji wallet's issuer list lives and how Mimoto is pointed at it: today a JSON file in Mimoto's config, later the VCGA. A component map, then a metro-style line of eight stops traces how one URL in the list leads Mimoto to every other address, from opening the wallet to downloading the credential and its PDF. It also compares today's wallet routing, which reaches a static file instead of Mimoto, with the routing a download needs. Also called an issuer discovery walkthrough or OpenID4VCI lookup chain.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1116);--ink:light-dark(#111,#eef0f3);--soft:light-dark(#f3f4f6,#181c24);--line:light-dark(#d9dce1,#2b313c);--mute:light-dark(#5b6270,#a3abb8);
+--red:#e6261f;--blue:light-dark(#0a5cff,#5b93ff);--amber:#ffb400;--green:light-dark(#00a05a,#2fcf86)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.in{max-width:1100px;margin:0 auto}
+h1{font-weight:800;font-size:clamp(34px,5vw,50px);line-height:1.05;margin:0 0 14px}
+h2{font-weight:800;font-size:clamp(26px,3.4vw,36px);line-height:1.1;margin:0 0 10px}
+h3{font-weight:800;font-size:20px;line-height:1.2;margin:0 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+.lead{font-size:19px;max-width:62ch}
+.sub{color:var(--mute);font-weight:600;font-size:15px;margin:-4px 0 14px}
+code{font-family:ui-monospace,Consolas,monospace;font-size:.92em;background:var(--soft);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{overflow-x:auto;background:var(--soft);border-radius:10px;padding:14px 16px;margin:0;font:14px/1.55 ui-monospace,Consolas,monospace}
+pre code{background:none;padding:0}
+a{color:var(--blue)}
+.scroll{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:18px;font-weight:600}
+.scroll a{text-decoration:none}
+header.band{border-bottom:10px solid var(--red)}
+figure{margin:22px 0 0}
+figure svg{width:100%;height:auto;display:block;color:var(--ink)}
+figcaption{color:var(--mute);font-size:15px;margin-top:8px;max-width:75ch}
+.alt{background:var(--soft)}
+/* how-to steps */
+.steps{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));margin-top:20px}
+.step{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:18px}
+.step .n{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--red);color:#fff;font-weight:800;margin-right:8px}
+.copyrow{display:flex;justify-content:flex-end;margin:6px 0 4px}
+button.copy{font:600 14px Figtree,sans-serif;min-height:36px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button.copy:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+/* json highlights */
+.k-ptr{background:var(--red);color:#fff;border-radius:3px;padding:0 3px}
+.k-hand{background:var(--amber);color:#111;border-radius:3px;padding:0 3px}
+.k-phone{outline:2px solid var(--blue);border-radius:3px;padding:0 3px}
+.k-unused{opacity:.5;text-decoration:line-through}
+.keys{display:flex;flex-wrap:wrap;gap:8px 18px;margin:12px 0 0;font-size:15px}
+/* metro line */
+.line{list-style:none;margin:26px 0 0;padding:0;position:relative}
+.line::before{content:"";position:absolute;left:21px;top:10px;bottom:10px;width:10px;background:var(--red);border-radius:5px}
+.stop{position:relative;padding:0 0 30px 70px}
+.stop:last-child{padding-bottom:0}
+.dot{position:absolute;left:6px;top:0;width:40px;height:40px;border-radius:50%;background:var(--bg);border:6px solid var(--ink);display:grid;place-items:center;font-weight:800;font-size:16px}
+.stop.end .dot{background:var(--green);border-color:var(--green);color:#fff}
+.who{color:var(--mute);font-weight:600;font-size:15px;margin-bottom:6px}
+.url{display:block;margin:6px 0 8px;font:14.5px/1.5 ui-monospace,Consolas,monospace;background:var(--soft);padding:8px 10px;border-radius:8px;overflow-wrap:anywhere}
+.from{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:15px;margin-bottom:6px}
+.chip{font-weight:800;font-size:13px;border-radius:999px;padding:2px 10px;white-space:nowrap}
+.c-list{background:var(--red);color:#fff}.c-prev{background:var(--blue);color:#fff}.c-set{background:var(--amber);color:#111}.c-vc{background:var(--green);color:#fff}
+.gets{margin:4px 0 0;padding-left:20px}
+.gets li{margin:2px 0}
+.src{margin:4px 0 8px;padding-left:20px;font-size:15px}.src li{margin:3px 0}
+mark.later{background:var(--blue);color:#fff;border-radius:3px;padding:0 3px}
+.slabel{font-weight:600;font-size:15px;margin:12px 0 4px}
+pre.sample{font-size:13.5px;max-height:none}
+.cm{color:var(--mute)}
+.cfg-group{margin:28px 0 10px}
+.cfg{margin:0 0 16px}
+.cfg-head{font-size:15px;color:var(--mute);margin:0 0 6px}
+.cfg-head code{color:var(--ink);font-weight:600}
+.cfg pre{font-size:13.5px;background:var(--bg);border:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere}
+.note{font-size:15px;color:var(--mute);margin-top:6px}
+/* field groups */
+.groups{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));margin-top:18px}
+.grp{border-top:8px solid var(--line);padding-top:10px}
+.grp.g1{border-color:var(--red)}.grp.g2{border-color:var(--amber)}.grp.g3{border-color:var(--blue)}.grp.g4{border-color:var(--line)}
+.grp ul{margin:6px 0 0;padding-left:18px}.grp li{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin-top:14px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--line)}
+th{font-size:14px;color:var(--mute)}
+.tw{overflow-x:auto}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}
+.stop{padding-left:58px}.line::before{left:17px}.dot{left:2px;width:36px;height:36px}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+<div class="in">
+<h1>Where the wallet finds its issuers</h1>
+<p class="sub">Made from the code of <a href="https://github.com/mosip-asia/ait-transcript/pull/35">PR #35</a>, branch <code>chore/stack-cleanup</code> at commit <code>a9189b2</code>. The samples come from a local stack built from that commit on 2026-12-18.</p>
+<p class="lead">Mimoto, the wallet's backend, reads one JSON file: <code>mimoto-issuers-config.json</code>. Put it in a folder that a web server serves, and tell Mimoto that folder's address. Each issuer's entry has one URL, <code>credential_issuer_host</code>. From it, Mimoto finds every other address it needs to download a credential.</p>
+<p><b>Today's stack doesn't do this yet.</b> In this repo's compose, the wallet's nginx sends every <code>/v1/mimoto/</code> request to the VCGA stand-in, a static file server, instead of Mimoto. So the wallet shows no issuers. Section 0 shows why and what to change. Keeping the issuer list will be the VCGA's job. Until the VCGA is built, Mimoto reads the list from its own config, and the rest of this page sets that up.</p>
+<nav class="scroll"><a href="#today">0. Today's routing</a><a href="#put">1. Put the file in place</a><a href="#chain">2. The lookup chain</a><a href="#configs">3. The config files</a><a href="#phone">4. The phone app</a></nav>
+
+<figure>
+<svg viewBox="0 0 900 470" role="img" aria-label="Component map. The wallet in the browser talks only to Mimoto, except for the login, which goes straight to the login server. Mimoto reads the issuer list and templates from the config folder, then talks to the issuer and the login server.">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<g font-family="Figtree,system-ui,sans-serif" fill="currentColor">
+<!-- boxes -->
+<rect x="40" y="20" width="300" height="80" rx="12" fill="none" stroke="currentColor" stroke-width="2.5"/>
+<text x="190" y="54" text-anchor="middle" font-size="23" font-weight="800">Wallet (Inji Web)</text>
+<text x="190" y="80" text-anchor="middle" font-size="17">in the student's browser</text>
+
+<rect x="560" y="20" width="300" height="80" rx="12" fill="none" stroke="currentColor" stroke-width="2.5"/>
+<text x="710" y="54" text-anchor="middle" font-size="23" font-weight="800">Login server</text>
+<text x="710" y="80" text-anchor="middle" font-size="17">Keycloak · auth.localhost</text>
+
+<rect x="40" y="195" width="820" height="80" rx="12" fill="none" stroke="currentColor" stroke-width="2.5"/>
+<text x="450" y="229" text-anchor="middle" font-size="23" font-weight="800">Mimoto, the wallet's backend</text>
+<text x="450" y="255" text-anchor="middle" font-size="17">mimoto.localhost/v1/mimoto · does every lookup for the wallet</text>
+
+<rect x="40" y="350" width="400" height="112" rx="12" fill="#e6261f"/>
+<text x="240" y="375" text-anchor="middle" font-size="17" font-weight="800" fill="#fff">config.server.file.storage.uri</text>
+<g fill="none" stroke="#fff" stroke-width="2"><rect x="54" y="388" width="180" height="62" rx="8"/><rect x="246" y="388" width="180" height="62" rx="8"/></g>
+<text x="144" y="415" text-anchor="middle" font-size="19" font-weight="800" fill="#fff">Issuer list</text>
+<text x="144" y="439" text-anchor="middle" font-size="15" fill="#fff">stop 0</text>
+<text x="336" y="415" text-anchor="middle" font-size="19" font-weight="800" fill="#fff">Templates</text>
+<text x="336" y="439" text-anchor="middle" font-size="15" fill="#fff">stop 8</text>
+
+<rect x="560" y="370" width="300" height="80" rx="12" fill="none" stroke="currentColor" stroke-width="2.5"/>
+<text x="710" y="404" text-anchor="middle" font-size="23" font-weight="800">Issuer (Certify)</text>
+<text x="710" y="430" text-anchor="middle" font-size="17">issuer.localhost</text>
+<!-- arrows -->
+<g stroke="currentColor" stroke-width="2.5" fill="none">
+<line x1="110" y1="102" x2="110" y2="191" marker-end="url(#ar)"/>
+<line x1="270" y1="193" x2="270" y2="104" marker-end="url(#ar)"/>
+<line x1="342" y1="60" x2="556" y2="60" marker-end="url(#ar)"/>
+<line x1="710" y1="193" x2="710" y2="104" marker-end="url(#ar)"/>
+<line x1="144" y1="277" x2="144" y2="346" marker-end="url(#ar)"/>
+<line x1="336" y1="277" x2="336" y2="346" marker-end="url(#ar)"/>
+<line x1="710" y1="277" x2="710" y2="366" marker-end="url(#ar)"/>
+</g>
+<g font-size="18">
+<text x="122" y="138">stops 1, 2, 4:</text><text x="122" y="160">asks</text>
+<text x="282" y="138">stop 8:</text><text x="282" y="160">VC + PDF</text>
+<text x="450" y="50" text-anchor="middle">stop 4: student logs in</text>
+<text x="722" y="138">stop 3: metadata</text><text x="722" y="160">stop 5: token</text>
+<text x="156" y="318">stop 0: list</text><text x="348" y="318">stop 8: template</text>
+<text x="722" y="313">stop 2: metadata</text><text x="722" y="335">stop 6: credential</text>
+</g>
+</g>
+</svg>
+<figcaption>The routing a download needs. Apart from the login page, the wallet talks only to Mimoto, and Mimoto does all the lookups. The red box is whatever <code>config.server.file.storage.uri</code> points to, locally <code>vdr.localhost/templates/</code>. Mimoto reads the issuer list and the print templates from that one address, so for now the list sits beside the templates. The VCGA will hold the list once it is built. The addresses are the local stack's. A deployment uses its own hostnames.</figcaption>
+</figure>
+</div>
+</header>
+
+<section class="band" id="today">
+<div class="in">
+<h2>0. Today the wallet never reaches Mimoto</h2>
+<p>In this repo's compose, <code>deploy/base/nginx.conf</code>, the wallet's own nginx, sends every <code>/v1/mimoto/</code> request to the <code>vcga</code> container. Until 2026-11-15 it sent them to Mimoto; commit <code>da438e1</code> moved them. The <code>vcga</code> container is a static nginx that serves <code>deploy/&lt;installation&gt;/vcga/issuers.json</code>. It is not Mimoto, so it can't answer what the wallet asks.</p>
+<figure>
+<svg viewBox="0 0 900 260" role="img" aria-label="Two routes compared. Today the wallet's nginx sends /v1/mimoto/ to the VCGA stand-in, a static file, and the wallet gets an empty list and no download. Needed: the wallet's nginx sends /v1/mimoto/ to Mimoto, which does the lookups, and the wallet gets the list, sign-in, credential and PDF.">
+<defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<g font-family="Figtree,system-ui,sans-serif" fill="currentColor">
+<text x="20" y="22" font-size="18" font-weight="800">Today, in this repo's compose</text>
+<text x="20" y="156" font-size="18" font-weight="800">Needed for a download</text>
+<g fill="none" stroke="currentColor" stroke-width="2.5">
+<rect x="20" y="36" width="170" height="70" rx="10"/><rect x="250" y="36" width="200" height="70" rx="10"/>
+<rect x="20" y="170" width="170" height="70" rx="10"/><rect x="250" y="170" width="200" height="70" rx="10"/>
+<line x1="192" y1="71" x2="246" y2="71" marker-end="url(#ar2)"/><line x1="452" y1="71" x2="506" y2="71" marker-end="url(#ar2)"/>
+<line x1="192" y1="205" x2="246" y2="205" marker-end="url(#ar2)"/><line x1="452" y1="205" x2="506" y2="205" marker-end="url(#ar2)"/>
+</g>
+<rect x="510" y="36" width="190" height="70" rx="10" fill="none" stroke="#e6261f" stroke-width="4"/>
+<rect x="510" y="170" width="190" height="70" rx="10" fill="none" stroke="var(--green)" stroke-width="4"/>
+<g text-anchor="middle">
+<text x="105" y="67" font-size="20" font-weight="800">Wallet</text><text x="105" y="91" font-size="15">Inji Web</text>
+<text x="350" y="67" font-size="20" font-weight="800">Wallet's nginx</text><text x="350" y="91" font-size="15">/v1/mimoto/ goes to …</text>
+<text x="605" y="67" font-size="20" font-weight="800">VCGA stand-in</text><text x="605" y="91" font-size="15">static issuers.json</text>
+<text x="105" y="201" font-size="20" font-weight="800">Wallet</text><text x="105" y="225" font-size="15">Inji Web</text>
+<text x="350" y="201" font-size="20" font-weight="800">Wallet's nginx</text><text x="350" y="225" font-size="15">/v1/mimoto/ goes to …</text>
+<text x="605" y="201" font-size="20" font-weight="800">Mimoto</text><text x="605" y="225" font-size="15">does the lookups</text>
+</g>
+<text x="720" y="67" font-size="17" font-weight="800" fill="#e6261f">Empty list,</text><text x="720" y="91" font-size="17" font-weight="800" fill="#e6261f">no download</text>
+<text x="720" y="201" font-size="17" font-weight="800" fill="var(--green)">List, sign-in,</text><text x="720" y="225" font-size="17" font-weight="800" fill="var(--green)">credential, PDF</text>
+</g>
+</svg>
+<figcaption>Only the last hop differs. Point the wallet's <code>/v1/mimoto/</code> at a running Mimoto and the rest of this page applies.</figcaption>
+</figure>
+
+<div class="tw"><table class="stack">
+<thead><tr><th>The wallet asks</th><th>The stand-in answers</th><th>What the wallet does</th></tr></thead>
+<tbody>
+<tr><td><code>GET /v1/mimoto/issuers</code></td><td>The file as it is: <code>{"issuers": […]}</code>. Mimoto wraps it as <code>{"response": {"issuers": […]}}</code></td><td>Reads <code>response.issuers</code>, finds nothing, and shows no issuers</td></tr>
+<tr><td><code>GET /v1/mimoto/issuers/AITUniversity/configuration</code></td><td>The whole list again. Its rule matches every path that starts with <code>/issuers</code></td><td>Gets no credential types to offer</td></tr>
+<tr><td><code>POST /v1/mimoto/credentials/download</code></td><td>404</td><td>Can't download</td></tr>
+</tbody></table></div>
+<p style="margin-top:16px"><b>To fix it,</b> send the wallet's <code>/v1/mimoto/</code> to a running Mimoto, as before. That needs a Mimoto in each deployment. Today Mimoto runs only in the local overlay, <code>compose.mimoto.yaml</code>, which CD never uses.</p>
+<p class="note">Running the stand-in's nginx config, <code>deploy/base/vcga-nginx.conf</code>, on its own gives the three answers above. The empty list follows from Inji Web 0.16's <code>IssuersPage.tsx</code>, which reads <code>response.response.issuers</code>. No one has watched the empty list in a browser yet.</p>
+</div>
+</section>
+
+<section class="band alt" id="put">
+<div class="in">
+<h2>1. Put the file in place</h2>
+<p>Until the VCGA exists, the list is a JSON file in Mimoto's config. Three things must line up: the file, the folder it's served from, and the two Mimoto settings that name that folder and the file.</p>
+
+<div class="steps">
+<div class="step">
+<h3><span class="n">1</span>Write the file</h3>
+<p>One entry per issuer. In the repo it is <code>deploy/&lt;installation&gt;/vcga/issuers.json</code>; render it for an environment with <code>src/tools/render_mimoto_issuers_config.py</code>, because the committed values use <code>*.localhost</code> addresses that only work locally.</p>
+<div class="copyrow"><button class="copy" data-for="json">Copy</button></div>
+<pre id="json"><code>{
+  "issuers": [
+    {
+      <span class="k-hand">"issuer_id"</span>: "AITUniversity",
+      <span class="k-hand">"credential_issuer"</span>: "AITUniversity",
+      "protocol": "OpenId4VCI",
+      <span class="k-hand">"display"</span>: [{
+        "name": "AIT University Registrar",
+        "logo": { "url": "http://vdr.localhost/assets/AIT_globe.png", "alt_text": "ait-logo" },
+        "title": "AIT University",
+        "description": "Download your AIT credentials",
+        "language": "en"
+      }],
+      <span class="k-ptr">"credential_issuer_host"</span>: "http://issuer.localhost",
+      <span class="k-hand">"client_id"</span>: "wallet-demo",
+      <span class="k-hand">"client_alias"</span>: "wallet-demo-client",
+      <span class="k-hand">"enabled"</span>: "true",
+      <span class="k-hand">"qr_code_type"</span>: "EmbeddedVC",
+      <span class="k-phone">"redirect_uri"</span>: "http://wallet.localhost/redirect",
+      <span class="k-phone">"token_endpoint"</span>: "http://wallet.localhost/v1/mimoto/get-token/AITUniversity",
+      <span class="k-unused">"wellknown_endpoint"</span>: "http://issuer.localhost/.well-known/openid-credential-issuer",
+      <span class="k-unused">"proxy_token_endpoint"</span>: "http://auth.localhost/realms/ait/protocol/openid-connect/token",
+      <span class="k-unused">"authorization_audience"</span>: "http://auth.localhost/realms/ait/protocol/openid-connect/token"
+    }
+  ]
+}</code></pre>
+<div class="keys"><span><span class="k-ptr">red</span> the one URL the chain starts from</span><span><span class="k-hand">amber</span> set by hand</span><span><span class="k-phone">outlined</span> phone app only</span><span><span class="k-unused">struck</span> Mimoto 0.21 ignores it</span></div>
+</div>
+
+<div class="step">
+<h3><span class="n">2</span>Serve it from a folder Mimoto can reach</h3>
+<p>Any web server works. The file name must be exactly <code>mimoto-issuers-config.json</code>, at the top of the folder. Locally the VDR's nginx serves the folder; <code>compose.mimoto.yaml</code> mounts the repo file there:</p>
+<pre><code>./deploy/${INSTALLATION}/vcga/issuers.json
+  → /usr/share/nginx/html/templates/mimoto-issuers-config.json</code></pre>
+<p style="margin-top:12px">Mimoto reads more than the list from this folder: the print templates at <code>&lt;credential id&gt;/v1/manifest.json</code>, <code>mimoto-trusted-verifiers.json</code> and <code>mosip-cbeff.xsd</code>. Keep them together.</p>
+
+<h3 style="margin-top:18px"><span class="n">3</span>Point Mimoto at the folder</h3>
+<p>Two settings: the folder's address, and the file's name inside it.</p>
+<div class="copyrow"><button class="copy" data-for="props">Copy</button></div>
+<pre id="props"><code># mimoto-bootstrap.properties: the folder (the trailing / is required)
+config.server.file.storage.uri=http://vdr.localhost/templates/
+
+# mimoto-default.properties: the file's name in that folder
+mosip.openid.issuers=mimoto-issuers-config.json</code></pre>
+<p style="margin-top:12px">A deployment can set the folder with the environment variable <code>CONFIG_SERVER_FILE_STORAGE_URI</code> instead of editing the file.</p>
+
+<h3 style="margin-top:18px"><span class="n">4</span>Restart Mimoto and check</h3>
+<p>Mimoto caches the wallet's list for 60 minutes, set by <code>cache.issuers-config.expiry-time-in-min=60</code>. Restart Mimoto after changing the file, then run:</p>
+<div class="copyrow"><button class="copy" data-for="check">Copy</button></div>
+<pre id="check"><code>curl -s http://mimoto.localhost/v1/mimoto/issuers</code></pre>
+<p style="margin-top:12px">Locally, <code>./scripts/mimoto-up.sh</code> does steps 2 to 4 and prints <code>Mimoto lists [...]</code>.</p>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band" id="chain">
+<div class="in">
+<h2>2. The lookup chain</h2>
+<p>Follow the line from opening the wallet to the downloaded credential. Each stop says who asks, which address, and <b>where that address came from</b>. From stop 2 on, every address comes from the list or from an earlier stop's answer, except the template folder at stop 8. A <code>+</code> means the two parts are written one after the other, with nothing added between them. <mark class="later">Blue</mark>, the colour of the "from stop N" tag, marks a value that passes between stops. It is blue where a stop gets it, with the stops that use it, and again where each of them uses it. The samples are real answers from the local stack at PR #35, shortened with …. The student is made up.</p>
+<div class="keys"><span><span class="chip c-list">from the list</span> a field of issuers.json</span><span><span class="chip c-prev">from stop N</span> found in an earlier answer</span><span><span class="chip c-set">fixed setting</span> Mimoto's or Certify's own config</span><span><span class="chip c-vc">inside the credential</span></span></div>
+<ol class="line" id="stops"></ol>
+</div>
+</section>
+
+<section class="band alt" id="configs">
+<div class="in">
+<h2>3. The config files, as they are</h2>
+<p class="lead">Every config file this page names, as PR #35 has it. Lines that don't matter here are cut to <span class="cm">…</span>. <mark class="later">Blue</mark> marks a value a stop uses, and the grey <span class="cm">stop N</span> note after it says which stop. The notes are added on this page. The files don't have them. Paths start at the <code>ait-transcript</code> folder.</p>
+<h3 class="cfg-group">Mimoto reads these</h3>
+<div class="cfg"><div class="cfg-head"><code>deploy/base/mimoto-bootstrap.properties</code> Mimoto&#x27;s first settings, read before anything else.</div><pre><code><span class="cm">…</span>
+config.server.file.storage.uri=<mark class="later">http://vdr.localhost/templates/</mark>  <span class="cm">stops 0 and 8: the folder the list and the templates are read from</span>
+<span class="cm">…</span>
+server.port=8099
+server.servlet.context-path=<mark class="later">/v1/mimoto</mark>  <span class="cm">stop 1: the path at the end of MIMOTO_URL</span>
+<span class="cm">…</span></code></pre></div>
+<div class="cfg"><div class="cfg-head"><code>deploy/base/mimoto-default.properties</code> The rest of Mimoto&#x27;s settings.</div><pre><code><span class="cm">…</span>
+mosip.openid.issuers=<mark class="later">mimoto-issuers-config.json</mark>  <span class="cm">stop 0: the list's file name, added to the folder above</span>
+<span class="cm">…</span>
+mosip.oidc.p12.filename=<mark class="later">oidckeystore.p12</mark>  <span class="cm">stop 5: the keystore holding the client_alias key</span>
+# Password to access the PKCS#12 keystore file
+mosip.oidc.p12.password=<mark class="later">${oidc_p12_password}</mark>  <span class="cm">stop 5: set in compose.mimoto.yaml</span>
+# Relative path to the directory which contains PKCS#12 keystore file oidceystore.p12
+mosip.oidc.p12.path=<mark class="later">certs/</mark>  <span class="cm">stop 5: the folder compose.mimoto.yaml mounts</span>
+<span class="cm">…</span>
+# Cache expiry time in minutes for issuers configurations read from a config file.
+cache.issuers-config.expiry-time-in-min=<mark class="later">60</mark>  <span class="cm">stop 1: how long the wallet's list is cached</span>
+<span class="cm">…</span></code></pre></div>
+<div class="cfg"><div class="cfg-head"><code>compose.mimoto.yaml</code> Starts Mimoto locally and puts the list where Mimoto looks.</div><pre><code>services:
+  vdr:
+    volumes:
+      - ./deploy/${INSTALLATION}/vcga/issuers.json:<mark class="later">/usr/share/nginx/html/templates/mimoto-issuers-config.json</mark>:ro  <span class="cm">stop 0: the list, served as templates/mimoto-issuers-config.json</span>
+<span class="cm">      …</span>
+  mimoto:
+<span class="cm">    …</span>
+    environment:
+<span class="cm">      …</span>
+      - oidc_p12_password=<mark class="later">local-mimoto</mark>  <span class="cm">stop 5: the keystore's password</span>
+<span class="cm">      …</span>
+    volumes:
+      - ./deploy/base/mimoto-default.properties:/home/mosip/mimoto-default.properties:ro
+      - ./deploy/base/mimoto-bootstrap.properties:/home/mosip/mimoto-bootstrap.properties:ro
+<span class="cm">      …</span>
+      - ./deploy/${INSTALLATION}/mimoto:<mark class="later">/home/mosip/certs</mark>  <span class="cm">stop 5: where oidckeystore.p12 is; scripts/mimoto-up.sh makes it</span>
+<span class="cm">    …</span></code></pre></div>
+<h3 class="cfg-group">The list</h3>
+<div class="cfg"><div class="cfg-head"><code>deploy/ait/vcga/issuers.json</code> The whole file. The VDR serves it as templates/mimoto-issuers-config.json.</div><pre><code>{
+  "issuers": [
+    {
+      "credential_issuer": "AITUniversity",
+      "issuer_id": <mark class="later">"AITUniversity"</mark>,  <span class="cm">stops 1, 2 and 4: names the issuer in the wallet's calls</span>
+      "protocol": "OpenId4VCI",
+      "display": [
+        {
+          "name": <mark class="later">"AIT University Registrar"</mark>,  <span class="cm">stop 1: the tile's name</span>
+          "logo": {
+            "url": <mark class="later">"http://vdr.localhost/assets/AIT_globe.png"</mark>,  <span class="cm">stops 1 and 8: the tile and the PDF</span>
+            "alt_text": "ait-logo"
+          },
+          "title": "AIT University",
+          "description": "Download your AIT credentials",
+          "language": "en"
+        }
+      ],
+      "client_id": <mark class="later">"wallet-demo"</mark>,  <span class="cm">stops 4, 5 and 6: who the wallet is to Keycloak and Certify</span>
+      "redirect_uri": "http://wallet.localhost/redirect",  <span class="cm">phone app only (section 4)</span>
+      "token_endpoint": "http://wallet.localhost/v1/mimoto/get-token/AITUniversity",  <span class="cm">phone app only (section 4)</span>
+      "authorization_audience": "http://auth.localhost/realms/ait/protocol/openid-connect/token",  <span class="cm">Mimoto 0.21 doesn't read it</span>
+      "proxy_token_endpoint": "http://auth.localhost/realms/ait/protocol/openid-connect/token",  <span class="cm">Mimoto 0.21 doesn't read it</span>
+      "client_alias": <mark class="later">"wallet-demo-client"</mark>,  <span class="cm">stop 5: the key in oidckeystore.p12 that signs for client_id</span>
+      "qr_code_type": "EmbeddedVC",
+      "credential_issuer_host": <mark class="later">"http://issuer.localhost"</mark>,  <span class="cm">stop 2: where the issuer's metadata is</span>
+      "enabled": <mark class="later">"true"</mark>,  <span class="cm">stop 1: only "true" makes a tile</span>
+      "wellknown_endpoint": "http://issuer.localhost/.well-known/openid-credential-issuer"  <span class="cm">Mimoto 0.21 doesn't read it</span>
+    }
+  ]
+}</code></pre></div>
+<h3 class="cfg-group">The wallet reads these</h3>
+<div class="cfg"><div class="cfg-head"><code>.env</code> Each machine&#x27;s own settings, copied from .env.example. These are the .env.example values.</div><pre><code><span class="cm">…</span>
+INSTALLATION=<mark class="later">ait</mark>  <span class="cm">stop 0: picks deploy/ait/ in compose.mimoto.yaml</span>
+<span class="cm">…</span>
+CERTIFY_PUBLIC_BASE_URL=<mark class="later">http://issuer.localhost</mark>  <span class="cm">stops 2 and 6: Certify's own address</span>
+INJI_WEB_URL=<mark class="later">http://wallet.localhost</mark>  <span class="cm">stop 1: the start of MIMOTO_URL</span>
+<span class="cm">…</span>
+CERTIFY_DID=<mark class="later">did:key:z6MkpPLACEHOLDERreplaceMeViaBootstrapDidRefreshScript1</mark>  <span class="cm">stop 7: scripts/mimoto-up.sh writes the live did:key here</span>
+<span class="cm">…</span>
+KEYCLOAK_DOCKER_AUTH_SERVER=<mark class="later">http://auth.localhost</mark>  <span class="cm">stops 2 and 6: the start of AUTH_SERVER_ISSUER</span>
+KEYCLOAK_INTERNAL_BASE_URL=<mark class="later">http://auth.localhost</mark>  <span class="cm">stop 6: the start of AUTH_SERVER_JWKS_URL</span>
+<span class="cm">…</span></code></pre></div>
+<div class="cfg"><div class="cfg-head"><code>compose.web-wallet.yaml</code> Starts the wallet.</div><pre><code>services:
+  web-wallet:
+    image: injistack/inji-web:0.16.0
+<span class="cm">    …</span>
+    environment:
+      - DEFAULT_LANG=en
+      - MIMOTO_URL=<mark class="later">${INJI_WEB_URL}/v1/mimoto</mark>  <span class="cm">stops 1, 2 and 4: where the wallet sends every call</span>
+<span class="cm">      …</span>
+    volumes:
+      - <mark class="later">./deploy/base/nginx.conf</mark>:/etc/nginx/conf.d/default.conf:ro  <span class="cm">stops 1, 2 and 4: decides where those calls go</span>
+<span class="cm">    …</span></code></pre></div>
+<div class="cfg"><div class="cfg-head"><code>deploy/base/nginx.conf</code> The wallet&#x27;s own web server.</div><pre><code>server {
+    listen 3004;
+<span class="cm">    …</span>
+    # Proxy API requests to VCGA trust registry via Docker internal network
+    location <mark class="later">/v1/mimoto/</mark> {  <span class="cm">stops 1, 2 and 4: every wallet call to MIMOTO_URL lands here</span>
+        set $vcga_upstream <mark class="later">vcga:80</mark>;  <span class="cm">today the VCGA stand-in, not Mimoto (section 0)</span>
+        proxy_pass http://$vcga_upstream;
+<span class="cm">        …</span>
+    }
+<span class="cm">    …</span>
+}</code></pre></div>
+<div class="cfg"><div class="cfg-head"><code>deploy/base/vcga-nginx.conf</code> The VCGA stand-in, which answers those calls today.</div><pre><code><span class="cm">    …</span>
+    location ~* ^/(v1/mimoto/)?issuers(/.*)?$ {  <span class="cm">today it answers stops 1 and 2 here</span>
+        default_type application/json;
+        alias <mark class="later">/usr/share/nginx/html/vcga/issuers.json</mark>;  <span class="cm">the bare list, not Mimoto's wrapped reply (section 0)</span>
+    }
+<span class="cm">    …</span></code></pre></div>
+<h3 class="cfg-group">Certify reads these</h3>
+<div class="cfg"><div class="cfg-head"><code>compose.certify.yaml</code> Starts Certify.</div><pre><code>    environment:
+<span class="cm">      …</span>
+      - CERTIFY_DID=<mark class="later">${CERTIFY_DID}</mark>  <span class="cm">stop 7: from .env</span>
+<span class="cm">      …</span>
+      - mosip_certify_domain_url=<mark class="later">${CERTIFY_PUBLIC_BASE_URL}</mark>  <span class="cm">stops 2 and 6: Certify's own address, from .env</span>
+<span class="cm">      …</span>
+    volumes:
+<span class="cm">      …</span>
+      - ./deploy/${INSTALLATION}/certify/certify-installation.properties:/home/mosip/config/certify-installation.properties
+<span class="cm">      …</span></code></pre></div>
+<div class="cfg"><div class="cfg-head"><code>deploy/ait/certify/certify-installation.properties</code> This installation&#x27;s Certify settings.</div><pre><code><span class="cm">…</span>
+mosip.certify.identifier=<mark class="later">${mosip.certify.domain.url}</mark>  <span class="cm">stop 2: credential_issuer, and the start of credential_endpoint</span>
+<span class="cm">…</span>
+mosip.certify.authorization.url=<mark class="later">${AUTH_SERVER_ISSUER}</mark>  <span class="cm">stop 2: authorization_servers</span>
+mosip.certify.authn.issuer-uri=<mark class="later">${AUTH_SERVER_ISSUER}</mark>  <span class="cm">stop 6: the token's iss must equal this</span>
+mosip.certify.authn.jwk-set-uri=<mark class="later">${AUTH_SERVER_JWKS_URL}</mark>  <span class="cm">stop 6: the keys the token is checked with</span>
+mosip.certify.authn.allowed-audiences=<mark class="later">{ 'http://certify-nginx:80/v1/certify/issuance/credential', 'http://certify-nginx/v1/certify/issuance/credential', '${mosip.certify.domain.url}/v1/certify/issuance/credential' }</mark>  <span class="cm">stop 6: the token's aud must hold one of these</span>
+<span class="cm">…</span></code></pre></div>
+<div class="cfg"><div class="cfg-head"><code>deploy/ait/authorization-server.env</code> The login server Certify trusts.</div><pre><code><span class="cm">…</span>
+# The issuer: every access token's iss, Certify's issuer URI and its metadata's authorization_servers.
+AUTH_SERVER_ISSUER=<mark class="later">${AUTH_SERVER_ISSUER:-${KEYCLOAK_DOCKER_AUTH_SERVER:-http://auth.localhost}/realms/ait}</mark>  <span class="cm">stops 2 and 6</span>
+# Where Certify fetches the issuer's signing keys.
+AUTH_SERVER_JWKS_URL=<mark class="later">${AUTH_SERVER_JWKS_URL:-${KEYCLOAK_INTERNAL_BASE_URL:-http://auth.localhost}/realms/ait/protocol/openid-connect/certs}</mark>  <span class="cm">stop 6</span>
+<span class="cm">…</span></code></pre></div>
+<div class="cfg"><div class="cfg-head"><code>deploy/ait/certify/credentials/ait-transcript.json</code> One credential: its id, scope, labels and the template Certify fills.</div><pre><code>{
+  "credential_config_key_id": <mark class="later">"ait-transcript"</mark>,  <span class="cm">stops 2, 4 and 8: the credential's id</span>
+  "status": "active",
+  "scope": <mark class="later">"ait_transcript_vc_ldp"</mark>,  <span class="cm">stops 2 and 4: the scope the login asks for</span>
+<span class="cm">  …</span>
+  "did_url": <mark class="later">"${CERTIFY_DID}"</mark>,  <span class="cm">stop 7: the credential's issuer</span>
+<span class="cm">  …</span>
+  "display": [
+    {
+      "name": <mark class="later">"AIT Transcript"</mark>,  <span class="cm">stop 3: the credential's name in the wallet</span>
+<span class="cm">      …</span>
+    }
+  ],
+<span class="cm">  …</span>
+  "vc_template": {
+    "@context": [  <span class="cm">stop 7: fetched to check the signature</span>
+      <mark class="later">"https://www.w3.org/ns/credentials/v2"</mark>,
+      <mark class="later">"http://vdr.localhost/contexts/transcript/v1.json"</mark>,
+      <mark class="later">"https://w3id.org/security/suites/ed25519-2020/v1"</mark>
+    ],
+    "issuer": "${_issuer}",
+<span class="cm">    …</span>
+  }
+}</code></pre></div>
+<h3 class="cfg-group">Keycloak reads this</h3>
+<div class="cfg"><div class="cfg-head"><code>deploy/ait/mock/keycloak-realm.json</code> The local stand-in login server. A deployment uses the campus Keycloak instead.</div><pre><code>{
+  "id": "ait",
+  "realm": <mark class="later">"ait"</mark>,  <span class="cm">stops 2 to 5: the /realms/ait in every Keycloak address</span>
+<span class="cm">  …</span>
+  "clientScopes": [
+    {
+      "name": <mark class="later">"ait_transcript_vc_ldp"</mark>,  <span class="cm">stop 4: the scope the login asks for</span>
+<span class="cm">      …</span>
+    },
+<span class="cm">    …</span>
+  ],
+  "clients": [
+<span class="cm">    …</span>
+    {
+      "clientId": <mark class="later">"wallet-demo"</mark>,  <span class="cm">stops 4 and 5: must equal client_id in the list</span>
+<span class="cm">      …</span>
+      "publicClient": false,
+      "clientAuthenticatorType": <mark class="later">"client-jwt"</mark>,  <span class="cm">stop 5: the client proves itself with a signed JWT</span>
+<span class="cm">      …</span>
+      "redirectUris": [
+        <mark class="later">"http://wallet.localhost/redirect"</mark>,  <span class="cm">stop 4: Keycloak sends the browser back only to these</span>
+<span class="cm">        …</span>
+      ],
+<span class="cm">      …</span>
+      "attributes": {
+        "jwt.credential.certificate": <mark class="later">"MIIDdTCCAl2gAwIBAgIIaC48z0eMMk0w…"</mark>,  <span class="cm">stop 5: checks the signed JWT; scripts/mimoto-up.sh swaps in the keystore's certificate</span>
+<span class="cm">        …</span>
+      },
+<span class="cm">      …</span>
+      "optionalClientScopes": [
+        "offline_access",
+        "microprofile-jwt",
+        <mark class="later">"ait_transcript_vc_ldp"</mark>  <span class="cm">stop 4: the client may ask for it</span>
+      ],
+<span class="cm">      …</span>
+    }
+  ]
+}</code></pre></div>
+<h3 class="cfg-group">The VDR serves this</h3>
+<div class="cfg"><div class="cfg-head"><code>deploy/ait/vdr/templates/ait-transcript/v1/manifest.json</code> The whole file, served as templates/ait-transcript/v1/manifest.json.</div><pre><code>{
+  "format": "vc-lab-package",
+  "formatVersion": 1,
+  "credentialConfigId": "ait-transcript",
+  "version": "v1",
+  "components": {
+    "template": <mark class="later">"template.html"</mark>,  <span class="cm">stop 8: the template Mimoto fetches next, from the same folder</span>
+    "background": <mark class="later">null</mark>  <span class="cm">stop 8: no background picture</span>
+  }
+}</code></pre></div>
+<p class="note">Not shown: <code>deploy/ait/mimoto/oidckeystore.p12</code> is a binary keystore that <code>scripts/mimoto-up.sh</code> makes; <code>deploy/base/vcga/issuers-mobile.json</code> is the phone's copy of the list, which <code>src/tools/render_mimoto_issuers_config.py</code> writes (section 4).</p>
+</div>
+</section>
+
+<section class="band" id="phone">
+<div class="in">
+<h2>4. The phone app takes a different path</h2>
+<p>The Inji phone app does not get Mimoto's list. It asks the public gateway at <code>api.&lt;domain&gt;</code> for <code>/v1/mimoto/issuers</code>, and the gateway answers from its own file, <code>deploy/base/vcga/issuers-mobile.json</code>, which uses public addresses a phone can resolve. The phone then fetches the metadata of stops 2 and 3 itself and logs in with the list's <code>redirect_uri</code>. It swaps the code at the list's <code>token_endpoint</code>, which is Mimoto's <code>get-token</code>, and calls Certify's credential endpoint itself. One script, <code>src/tools/render_mimoto_issuers_config.py</code>, writes both lists, so run it after every change to the list.</p>
+</div>
+</section>
+
+<footer class="band alt">
+<div class="in">
+<p class="note">Sources: the source of Mimoto 0.21 and Inji Web 0.16, the VCGA stand-in's nginx config run on its own, the config files in section 3, and a download on the local stack, which gave the samples. The token request at stop 5 is a replay with Mimoto's key, built from Mimoto's source: Mimoto doesn't log its own.</p>
+</div>
+</footer>
+
+<script>
+{
+const stops=[
+{n:0,t:"Mimoto loads the issuer list",who:"Mimoto asks whatever config.server.file.storage.uri points to. It asks at stop 1 when its 60-minute copy of the list has expired, and again at every stop 2 and 4.",url:"GET <config.server.file.storage.uri>mimoto-issuers-config.json",from:[["set","fixed setting"],"config.server.file.storage.uri + mosip.openid.issuers"],
+src:[["config.server.file.storage.uri=http://vdr.localhost/templates/","deploy/base/mimoto-bootstrap.properties, line 9"],["mosip.openid.issuers=mimoto-issuers-config.json","deploy/base/mimoto-default.properties, line 295"],["the list itself","deploy/ait/vcga/issuers.json, which compose.mimoto.yaml, line 18 mounts there"]],
+gets:["[[issuer_id]]: names the issuer in the wallet's requests, used at stops 2 and 4","[[client_id]]: who the wallet is to Keycloak and Certify, used at stops 4, 5 and 6","[[client_alias]]: which key in Mimoto's keystore signs for client_id, used at stop 5","[[credential_issuer_host]]: where the issuer's metadata is, used at stop 2","[[logo]]: printed on the PDF, used at stop 8"],
+samples:[["The file Mimoto gets",`{
+  "issuers": [
+    {
+      [["issuer_id": "AITUniversity"]],
+      "protocol": "OpenId4VCI",
+      "display": [{
+        "name": "AIT University Registrar",
+        "logo": { [["url": "http://vdr.localhost/assets/AIT_globe.png"]], … }
+      }],
+      [["client_id": "wallet-demo"]],
+      [["client_alias": "wallet-demo-client"]],
+      [["credential_issuer_host": "http://issuer.localhost"]],
+      "enabled": "true",
+      …
+    }
+  ]
+}`]],
+note:"The folder address and the file name are joined end to end. Locally: http://vdr.localhost/templates/ + mimoto-issuers-config.json = http://vdr.localhost/templates/mimoto-issuers-config.json. That is why the folder address must end with /."},
+
+{n:1,t:"The student opens the wallet",who:"The wallet asks Mimoto.",url:"GET <MIMOTO_URL>/issuers",from:[["set","fixed setting"],"MIMOTO_URL, the wallet's one setting"],
+src:[["MIMOTO_URL=${INJI_WEB_URL}/v1/mimoto","compose.web-wallet.yaml, line 31; INJI_WEB_URL is in .env"],["the answer","Mimoto's copy of the list from stop 0"]],
+gets:["the enabled issuers, to show as tiles; the wallet keeps each one's [[issuer_id]], used at stops 2 and 4"],
+note:"The file at stop 0 is the truth. Stop 1 answers from Mimoto's cache of it. The entries are the file's, unchanged, but Mimoto keeps only those with enabled \"true\", wraps them in its reply envelope and keeps the answer for 60 minutes. The setting is cache.issuers-config.expiry-time-in-min=60, in deploy/base/mimoto-default.properties, line 443. Stops 2 and 4 read the file again each time. So for up to an hour the tiles can show an issuer you removed, or miss one you added. Restart Mimoto to see a change at once.",
+samples:[["Mimoto answers",`{
+  "response": {
+    "issuers": [
+      {
+        [["issuer_id": "AITUniversity"]],
+        "display": [{ "name": "AIT University Registrar", … }],
+        "client_id": "wallet-demo",
+        "credential_issuer_host": "http://issuer.localhost",
+        "enabled": "true",
+        …every other field of the entry
+      }
+    ]
+  },
+  "errors": []
+}`]]},
+
+{n:2,t:"The student picks an issuer, and Mimoto reads its metadata",who:"The wallet calls GET <MIMOTO_URL>/issuers/[[AITUniversity]]/configuration, and Mimoto asks Certify.",url:"GET [[http://issuer.localhost]]/.well-known/openid-credential-issuer",from:[["list","from the list"],"credential_issuer_host + /.well-known/openid-credential-issuer"],
+src:[["credential_issuer_host","deploy/ait/vcga/issuers.json"],["credential_issuer, credential_endpoint","CERTIFY_PUBLIC_BASE_URL in .env, passed to Certify by compose.certify.yaml, line 55"],["authorization_servers","AUTH_SERVER_ISSUER in deploy/ait/authorization-server.env, line 6, used by deploy/ait/certify/certify-installation.properties, line 16"],["each credential's id, scope, labels","deploy/ait/certify/credentials/ait-transcript.json, and ait-student-id.json for the student ID"]],
+gets:["[[credential_endpoint]]: where to ask for the credential, used at stop 6","[[authorization_servers]]: the login server, used at stop 3","[[credential_issuer]]: the audience of the proof, used at stop 6","credential_configurations_supported: each credential's [[id]], used at stops 4 and 8, its [[scope]], used at stop 4, and its labels and colours"],
+samples:[["Certify answers",`{
+  [["credential_issuer": "http://issuer.localhost"]],
+  [["authorization_servers": ["http://auth.localhost/realms/ait"]]],
+  [["credential_endpoint": "http://issuer.localhost/v1/certify/issuance/credential"]],
+  "credential_configurations_supported": {
+    [["ait-transcript"]]: {
+      "format": "ldp_vc",
+      [["scope": "ait_transcript_vc_ldp"]],
+      "display": [{ "name": "AIT Transcript", "text_color": "#000000", … }],
+      "credential_definition": { "type": ["AitTranscriptCredential", "VerifiableCredential"], … },
+      "proof_types_supported": { "jwt": { "proof_signing_alg_values_supported": ["RS256", "ES256"] } },
+      …
+    },
+    "ait-student-id": { … }
+  },
+  "display": [ … ]
+}`]]},
+
+{n:3,t:"Mimoto reads Keycloak's metadata",who:"Mimoto asks Keycloak, during the same /configuration call.",url:"GET [[http://auth.localhost/realms/ait]]/.well-known/oauth-authorization-server",from:[["prev","from stop 2"],"authorization_servers[0] + /.well-known/oauth-authorization-server"],
+src:[["authorization_servers[0]","Certify's answer at stop 2"],["the answer","Keycloak builds it from its own address and the realm. Locally the realm is deploy/ait/mock/keycloak-realm.json. A deployment uses the campus Keycloak."]],
+gets:["[[authorization_endpoint]]: the login page, used at stop 4","[[token_endpoint]]: where to swap the login code for a token, used at stop 5"],
+samples:[["Keycloak answers",`{
+  "issuer": "http://auth.localhost/realms/ait",
+  [["authorization_endpoint": "http://auth.localhost/realms/ait/protocol/openid-connect/auth"]],
+  [["token_endpoint": "http://auth.localhost/realms/ait/protocol/openid-connect/token"]],
+  "jwks_uri": "http://auth.localhost/realms/ait/protocol/openid-connect/certs",
+  …52 more fields
+}`],["Mimoto then answers the wallet with parts of stops 2 and 3",`{
+  "response": {
+    "credentials_supported": [
+      { "name": "ait-student-id", "scope": "ait_student_id_vc_ldp", … },
+      { [["name": "ait-transcript"]], [["scope": "ait_transcript_vc_ldp"]], "display": [ … ] }
+    ],
+    [["authorization_endpoint": "http://auth.localhost/realms/ait/protocol/openid-connect/auth"]],
+    "grant_types_supported": ["authorization_code", …]
+  },
+  "errors": []
+}`]],
+note:"Mimoto keeps the token_endpoint to itself. The wallet never needs it."},
+
+{n:4,t:"The student logs in",who:"The browser opens Keycloak's login page at the authorization_endpoint that Mimoto read from Keycloak at stop 3 and passed to the wallet. Keycloak then sends the browser back to the wallet.",url:"GET [[http://auth.localhost/realms/ait/protocol/openid-connect/auth]]?[[client_id=wallet-demo]]&[[scope=ait_transcript_vc_ldp]]&redirect_uri=http://wallet.localhost/redirect&…",from:[["prev","from stop 3"],"authorization_endpoint;",["list","from the list"],"client_id;",["prev","from stop 2"],"scope"],
+src:[["authorization_endpoint","Mimoto's /configuration answer at stop 3"],["client_id","deploy/ait/vcga/issuers.json"],["scope","deploy/ait/certify/credentials/ait-transcript.json, through Certify's metadata at stop 2"],["redirect_uri","the wallet's own address + /redirect, which is INJI_WEB_URL in .env"]],
+gets:["a one-time login [[code]], at the wallet's own /redirect page, used at stop 5"],
+samples:[["The browser goes to",`GET [[http://auth.localhost/realms/ait/protocol/openid-connect/auth]]
+    ?[[client_id=wallet-demo]]
+    &response_type=code
+    &[[scope=ait_transcript_vc_ldp]]
+    &redirect_uri=http://wallet.localhost/redirect
+    &code_challenge=<PKCE challenge>&code_challenge_method=S256
+    &state=<state>`],["After the student signs in, Keycloak sends the browser to",`http://wallet.localhost/redirect?state=<state>&[[code=1e0712af-c28a-3c66-1896-…]]`],["The wallet posts the code to Mimoto, in the form Inji Web sends",`POST <MIMOTO_URL>/credentials/download
+
+[[issuer=AITUniversity]]
+[[credential=ait-transcript]]
+grant_type=authorization_code
+[[code=1e0712af-c28a-3c66-1896-…]]
+redirect_uri=http://wallet.localhost/redirect
+code_verifier=<PKCE verifier>`]]},
+
+{n:5,t:"Mimoto swaps the code for an access token",who:"Mimoto asks Keycloak.",url:"POST [[http://auth.localhost/realms/ait/protocol/openid-connect/token]]",from:[["prev","from stop 3"],"token_endpoint"],
+src:[["token_endpoint","Keycloak's answer at stop 3"],["client_id, client_alias","deploy/ait/vcga/issuers.json"],["the key at client_alias","deploy/ait/mimoto/oidckeystore.p12, made by scripts/mimoto-up.sh and mounted by compose.mimoto.yaml, line 76; its file name and path are in deploy/base/mimoto-default.properties, lines 302-306"]],
+gets:["an [[access_token]] for the student, used at stop 6"],
+samples:[["Mimoto posts",`POST [[http://auth.localhost/realms/ait/protocol/openid-connect/token]]
+
+grant_type=authorization_code
+[[code=1e0712af-c28a-3c66-1896-…]]
+redirect_uri=http://wallet.localhost/redirect
+[[client_id=wallet-demo]]
+code_verifier=<PKCE verifier>
+client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer
+client_assertion=<JWT signed with the key at alias [[wallet-demo-client]]>`],["Keycloak answers",`{
+  [["access_token": "eyJhbGciOiJSUzI1NiIsInR5…"]],
+  "token_type": "Bearer",
+  "expires_in": 900,
+  "scope": "ait ait_transcript_vc_ldp",
+  "c_nonce": "local-cnonce",
+  …
+}`],["Inside the access token",`{
+  "iss": "http://auth.localhost/realms/ait",
+  "sub": "st120001",
+  "aud": ["wallet-demo", "http://certify-nginx/v1/certify/issuance/credential"],
+  "scope": "ait ait_transcript_vc_ldp"
+}`]],
+note:"Mimoto proves it is the client client_id by signing a JWT with the key named client_alias in its keystore. Mimoto doesn't log this request, so the sample replays it with Mimoto's own key."},
+
+{n:6,t:"Mimoto asks Certify for the credential",who:"Mimoto asks Certify.",url:"POST [[http://issuer.localhost/v1/certify/issuance/credential]]",from:[["prev","from stop 2"],"credential_endpoint"],
+src:[["credential_endpoint, credential_issuer","Certify's answer at stop 2"],["access_token","Keycloak's answer at stop 5"],["how Certify checks the token","AUTH_SERVER_ISSUER and AUTH_SERVER_JWKS_URL in deploy/ait/authorization-server.env, used by deploy/ait/certify/certify-installation.properties, lines 16-19"]],
+gets:["the signed credential, with its [[issuer]] and [[@context]], used at stop 7"],
+samples:[["Mimoto posts",`Authorization: Bearer [[eyJhbGciOiJSUzI1NiIsInR5…]]
+
+{
+  "format": "ldp_vc",
+  "credential_definition": {
+    "@context": ["https://www.w3.org/ns/credentials/v2", …],
+    "type": ["AitTranscriptCredential", "VerifiableCredential"]
+  },
+  "proof": { "proof_type": "jwt", "jwt": "<proof JWT: iss [[wallet-demo]], aud [[http://issuer.localhost]]>" }
+}`],["Certify answers",`{
+  "credential": {
+    [["@context": [
+      "https://www.w3.org/ns/credentials/v2",
+      "http://vdr.localhost/contexts/transcript/v1.json",
+      "https://w3id.org/security/suites/ed25519-2020/v1"
+    ]]],
+    "type": ["VerifiableCredential", "AitTranscriptCredential"],
+    [["issuer": "did:key:z6Mkthgn3Au99qLXqpoQGQ8VjrVqzpKoX1nwdQbcYvHfHvQu"]],
+    "validFrom": "2026-12-18T12:19:31.659Z",
+    "credentialSubject": { "fullName": "…", "academicProgram": "…", "courses": [ … ], … },
+    "proof": {
+      "type": "Ed25519Signature2020",
+      "verificationMethod": "did:key:z6Mkthgn3Au99qLXqpoQGQ8VjrVqzpKoX1nwdQbcYvHfHvQu#hz666…",
+      "proofValue": "z4MpLnKd…"
+    },
+    …
+  }
+}`]],
+note:"Mimoto sends the access token and a proof it builds itself. Certify checks the token with its own settings, not with anything in the list."},
+
+{n:7,t:"Mimoto checks the signature",who:"Mimoto checks it with what the credential names.",url:"the issuer's [[did:key]], and the credential's [[@context]] URLs",from:[["vc","inside the credential"],"issuer and @context"],
+src:[["issuer (the did:key)","did_url in deploy/ait/certify/credentials/ait-transcript.json, line 11, set from CERTIFY_DID in .env"],["@context","vc_template in the same credential file, line 264"]],
+gets:["whether the signature is valid. Mimoto makes no PDF for a credential that fails."],
+note:"A did:key needs no network lookup, because the public key is in the identifier itself. Mimoto fetches the @context URLs from where the credential names them, here the VDR."},
+
+{n:8,t:"Mimoto prints the PDF and the wallet gets both",end:1,who:"Mimoto asks whatever config.server.file.storage.uri points to, then answers the wallet.",url:"GET http://vdr.localhost/templates/[[ait-transcript]]/v1/manifest.json, then the template and background it names",from:[["set","fixed setting"],"config.server.file.storage.uri +",["prev","from stop 4"],"the credential id + /v1/manifest.json"],
+src:[["config.server.file.storage.uri","deploy/base/mimoto-bootstrap.properties, line 9"],["the credential id","the download request at stop 4, one of Certify's ids from stop 2"],["the manifest and template","deploy/ait/vdr/templates/ait-transcript/v1/"],["the logo","display.logo.url in deploy/ait/vcga/issuers.json"]],
+gets:["the credential and its PDF, saved in the wallet"],
+samples:[["The VDR answers",`{
+  "format": "vc-lab-package",
+  "formatVersion": 1,
+  "credentialConfigId": "ait-transcript",
+  "version": "v1",
+  "components": { "template": "template.html", "background": null }
+}`]],
+note:"Mimoto then fetches the template the manifest names, here templates/ait-transcript/v1/template.html. The PDF's labels come from the stop 2 metadata."}
+];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const mark=s=>esc(s).replace(/\[\[([\s\S]+?)\]\]/g,'<mark class="later">$1</mark>');
+const cls={list:"c-list",prev:"c-prev",set:"c-set",vc:"c-vc"};
+const from=a=>a.map(x=>Array.isArray(x)?`<span class="chip ${cls[x[0]]}">${esc(x[1])}</span>`:`<code>${esc(x)}</code>`).join(" ");
+document.getElementById("stops").innerHTML=stops.map(s=>`<li class="stop${s.end?" end":""}"><div class="dot">${s.n}</div>
+<h3>${esc(s.t)}</h3><div class="who">${mark(s.who)}</div>
+<code class="url">${mark(s.url)}</code>
+<div class="from"><b>Address from:</b> ${from(s.from)}</div>
+<b>Read from:</b><ul class="src">${s.src.map(([v,f])=>`<li><code>${esc(v)}</code>: ${esc(f)}</li>`).join("")}</ul>
+<b>Gets back:</b><ul class="gets">${s.gets.map(g=>`<li>${mark(g)}</li>`).join("")}</ul>
+${(s.samples||[]).map(([l,t])=>`<div class="slabel">${esc(l)}</div><pre class="sample"><code>${mark(t)}</code></pre>`).join("")}
+${s.note?`<p class="note">${esc(s.note)}</p>`:""}</li>`).join("");
+for(const b of document.querySelectorAll("button.copy"))b.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(document.getElementById(b.dataset.for).innerText);b.textContent="Copied"}catch(e){b.textContent="Select and copy"}setTimeout(()=>b.textContent="Copy",1800)});
+}
+</script>
+</body>
+</html>

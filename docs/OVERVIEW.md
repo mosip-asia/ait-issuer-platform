@@ -55,6 +55,7 @@ Lookup guides for operators, developers, and agents:
   - [Stage 2: Inji Web Wallet Day-0 Deployment Guide](./guides/day-0-wallet.md): Holder wallet UI, Keycloak OAuth client configuration, and VCGA catalog.
   - [Stage 3: Inji Verify Day-0 Deployment Guide](./guides/day-0-verify.md): Branded verifier UI, verification rules, and VDR schema trust.
 - [CI/CD & Deployment Architecture](./deployment.md): Branch promotions (`dev` -> `uat` -> `main`), secrets, and SSH deployment over NetBird.
+- [Main VC issuance path and how it is navigated](./reference/%5BPR-35%5D%20Main%20VC%20issuance%20path%20and%20how%20it%20is%20navigated.html): Where Mimoto reads the issuer list, how one URL in it leads to every address a download uses (each stop with its config files and a real answer from the local stack), and why the wallet shows no issuers today. Made from PR 35's code; GitHub shows it as source, so download it and open it in a browser.
 - [VC download troubleshooting](./reference/vc-download-troubleshooting.md): Diagnosing issuer lists, session failures, and token errors.
 - [Inji mobile wallet](./reference/inji-mobile-wallet.md): Mobile-specific issuer lists and metadata routing.
 - [Pre-authorized flow](./reference/certify-preauth-flow.md): Constraints on multi-mode issuance in Inji Certify 0.14.
