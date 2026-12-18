@@ -60,25 +60,7 @@
     .btn-small { padding: 0.35rem 0.6rem; font-size: 0.9rem; margin-top: 0; }
     .btn:disabled { opacity: 0.5; cursor: not-allowed; }
     .error { color: var(--danger); margin-bottom: 1rem; }
-    .toast {
-      position: fixed;
-      top: 1rem;
-      right: 1rem;
-      max-width: 320px;
-      background: var(--ok);
-      color: #fff;
-      padding: 0.75rem 1rem;
-      border-radius: 8px;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
-      font-size: 0.9rem;
-      z-index: 1000;
-      display: flex;
-      align-items: center;
-      gap: 0.4rem;
-      animation: toast-in 0.2s ease, toast-out 0.3s ease 4.7s forwards;
-    }
-    @keyframes toast-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
-    @keyframes toast-out { to { opacity: 0; transform: translateY(-8px); } }
+    .notice { color: var(--ok); margin-bottom: 1rem; display: flex; align-items: center; gap: 0.4rem; }
     .badge {
       display: inline-block;
       padding: 0.15rem 0.5rem;

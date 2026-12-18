@@ -39,23 +39,16 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_requests_student_degree ON requests (student_id, degree_id)"
     )
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS pending_revocations (
-            credential_id TEXT PRIMARY KEY,
-            requested_at TEXT NOT NULL
-        )
-        """
-    )
+    # Revocations no longer wait in the Portal: Certify's status call does them. Drop the old queue's table.
+    conn.execute("DROP TABLE IF EXISTS pending_revocations")
     conn.commit()
     if own:
         conn.close()
 
 
 def reset_db() -> None:
-    """Drop and recreate the requests/pending_revocations tables (tests)."""
+    """Drop and recreate the requests table (tests)."""
     conn = connect()
     conn.execute("DROP TABLE IF EXISTS requests")
-    conn.execute("DROP TABLE IF EXISTS pending_revocations")
     init_db(conn)
     conn.close()

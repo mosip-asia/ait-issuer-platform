@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
 from typing import Any
 
-from portal import certify_client, db, fixtures
+from portal import certify_client, db, fixtures, times
 
 STATUS_PENDING = "pending"
 STATUS_APPROVED = "approved"
@@ -29,19 +28,25 @@ KEYCLOAK_LOGOUT_URL = (
     "?client_id=" + AUTH_SERVER_WALLET_CLIENT_ID + "&post_logout_redirect_uri=" + INJI_WEB_URL + "/redirect"
 )
 
-# ponytail: fixed TTL guard, not a retry/cancel flow — if Certify's status-list
-# batch job never confirms a revoke (misconfig, outage), the button just
-# unsticks itself after this long instead of staying "Revoking…" forever.
-REVOKE_PENDING_TTL_SECONDS = 300
+
+# The student side still finds a degree's transcripts by these two, until issuer-v0.1 ticket 17 replaces the request
+# queue. Nothing else in the Portal names a credential type or an Installation's field.
+TRANSCRIPT_TYPE = "AitTranscriptCredential,VerifiableCredential"
+TRANSCRIPT_FIELD = "registrationNo"
 
 
 class RequestWorkflowError(Exception):
     """Invalid or duplicate workflow transition."""
 
 
-def _as_utc(value: str) -> datetime:
-    dt = datetime.fromisoformat(value)
-    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+def list_transcripts(registration_no: str) -> list[dict[str, Any]]:
+    """Every transcript Certify issued for this registration number, newest first, each marked revoked or not."""
+    rows = certify_client.search(TRANSCRIPT_TYPE, TRANSCRIPT_FIELD, registration_no)
+    certify_client.fill_row_states(rows)
+    for row in rows:
+        row["revoked"] = row["state"] == certify_client.REVOKED
+    rows.sort(key=lambda r: r.get("issueDate", ""), reverse=True)
+    return rows
 
 
 def is_awaiting_claim(req: dict[str, Any] | None, transcripts: list[dict[str, Any]]) -> bool:
@@ -49,13 +54,9 @@ def is_awaiting_claim(req: dict[str, Any] | None, transcripts: list[dict[str, An
     student. A VC issued earlier (say, one since revoked) doesn't count as the claim."""
     if not req or req["status"] != STATUS_APPROVED:
         return False
-    decided = _as_utc(req["decided_at"])
+    decided = times.parse(req["decided_at"])
     # ponytail: a VC with no issueDate counts as issued (old any-VC behaviour)
-    return not any(not t.get("issueDate") or _as_utc(t["issueDate"]) >= decided for t in transcripts)
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    return not any(not t.get("issueDate") or times.ledger_issue_date(t["issueDate"]) >= decided for t in transcripts)
 
 
 def list_request_history(student_id: str, degree_id: str) -> list[dict[str, Any]]:
@@ -98,13 +99,13 @@ def create_request(student_id: str, degree_id: str) -> dict[str, Any]:
     student = fixtures.get_student(student_id)
     degree = fixtures.get_degree(student, degree_id) if student is not None else None
     if degree is not None:
-        transcripts = certify_client.list_credentials(degree["registrationNo"])
+        transcripts = list_transcripts(degree["registrationNo"])
         if any(not t["revoked"] for t in transcripts):
             raise RequestWorkflowError("student already holds an active transcript VC. Revoke it first")
         if is_awaiting_claim(existing, transcripts):
             raise RequestWorkflowError("an earlier approval is still awaiting the student's claim")
 
-    created_at = _utc_now_iso()
+    created_at = times.now_iso()
     conn = db.connect()
     try:
         conn.execute(
@@ -123,7 +124,7 @@ def _decide(student_id: str, degree_id: str, new_status: str) -> dict[str, Any]:
         raise RequestWorkflowError("request not found")
     if existing["status"] != STATUS_PENDING:
         raise RequestWorkflowError("request already decided")
-    decided_at = _utc_now_iso()
+    decided_at = times.now_iso()
     conn = db.connect()
     try:
         conn.execute(
@@ -196,46 +197,3 @@ def claim_panel_for_student(student_id: str, degree_id: str) -> dict[str, str] |
         "inji_verify_url": INJI_VERIFY_URL,
         "keycloak_logout_url": KEYCLOAK_LOGOUT_URL,
     }
-
-
-def mark_revoke_requested(credential_id: str) -> None:
-    """Record that a revoke was submitted for this VC, so the registrar UI can
-    keep showing it as in-flight across page reloads until Certify's
-    status-list batch job actually confirms it (see PLAN.md's revoke-UX fix)."""
-    conn = db.connect()
-    try:
-        conn.execute(
-            "INSERT OR REPLACE INTO pending_revocations (credential_id, requested_at) VALUES (?, ?)",
-            (credential_id, _utc_now_iso()),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def clear_revoke_pending(credential_id: str) -> None:
-    conn = db.connect()
-    try:
-        conn.execute("DELETE FROM pending_revocations WHERE credential_id = ?", (credential_id,))
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def is_revoke_pending(credential_id: str) -> bool:
-    conn = db.connect()
-    try:
-        row = conn.execute(
-            "SELECT requested_at FROM pending_revocations WHERE credential_id = ?",
-            (credential_id,),
-        ).fetchone()
-    finally:
-        conn.close()
-    if row is None:
-        return False
-    requested_at = datetime.fromisoformat(row["requested_at"])
-    age_seconds = (datetime.now(timezone.utc) - requested_at).total_seconds()
-    if age_seconds > REVOKE_PENDING_TTL_SECONDS:
-        clear_revoke_pending(credential_id)
-        return False
-    return True

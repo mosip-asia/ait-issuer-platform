@@ -10,18 +10,13 @@
 </div>
 <p class="subtitle">Approve or reject pending requests. Reload the student tab after deciding.</p>
 
-{% if certify_error %}
-<p class="error">Could not reach Certify: {{ certify_error }}</p>
-{% endif %}
 {% if action_error %}
 <p class="error">{{ action_error }}</p>
 {% endif %}
 {% if notice %}
-<div class="toast" id="notice-toast">{{ icon('clock', 14) }} {{ notice }}</div>
+<p class="notice">{{ icon('clock', 14) }} {{ notice }}</p>
 <script>
   (function () {
-    var toast = document.getElementById('notice-toast');
-    setTimeout(function () { toast.remove(); }, 5000);
     if (window.history && history.replaceState) {
       var url = new URL(window.location.href);
       url.searchParams.delete('notice');
@@ -50,7 +45,7 @@
       <tr>
         <td>{{ s.fullName if s else row.student_id }}<br><span class="subtitle">{{ row.student_id }}</span></td>
         <td>{{ (d.level + ": " + d.academicProgram) if d else row.degree_id }}</td>
-        <td>{{ row.created_at|bkk }}</td>
+        <td>{{ row.created_at|local_time }}</td>
         <td class="actions">
           <form method="post" action="/registrar/requests/{{ row.student_id }}/{{ row.degree_id }}/approve">
             <button type="submit" class="btn btn-small">{{ icon('check-circle', 13) }} Approve</button>
@@ -69,85 +64,115 @@
 </div>
 
 <div class="card">
-  <h2 class="section-heading">{{ icon('shield-check', 15) }} Student transcripts</h2>
-  <p class="subtitle" style="margin-top:0;">A revoke can take up to a minute to show here. Certify batches status-list updates.</p>
-  {% for student_id, group in student_degree_rows|groupby('student.id') %}
-  {% set group = group|list %}
-  {% set s = group[0].student %}
-  <details class="card" style="margin-bottom:0.75rem;">
-    <summary>{{ icon('user', 16) }} {{ s.displayName }} <span class="subtitle">{{ s.id }}</span></summary>
-    {% for row in group %}
-    {% set degree = row.degree %}
-    {% set vcs = row.transcripts %}
-    {% set active_vc = row.active_vc %}
-    <details style="padding:0.75rem 0 0.75rem 1.25rem;border-left:2px solid var(--border);">
-      <summary><strong>{{ icon('cap', 15) }} {{ degree.level }}: {{ degree.academicProgram }}</strong></summary>
-      {% set req = row.request %}
-      {% set awaiting_claim = row.awaiting_claim %}
-      {% set pending_request = req and req.status == 'pending' %}
-      <div style="margin-top:0.75rem;">
-      {% if vcs %}
-      <table>
-        <thead>
-          <tr>
-            <th>Credential</th>
-            <th>Issued</th>
-            <th>Status</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for vc in vcs %}
-          <tr>
-            <td><code class="credential-id">{{ vc.credentialId.split('/')[-1] }}</code></td>
-            <td>{{ vc.issueDate|bkk }}</td>
-            <td>
-              {% if vc.revoked %}
-              <span class="badge badge-rejected">{{ icon('x-circle', 13) }} Revoked</span>
-              {% else %}
-              <span class="badge badge-approved">{{ icon('check-circle', 13) }} Active</span>
-              {% endif %}
-            </td>
-            <td class="actions">
-              {% if not vc.revoked and vc.revocable and vc.revoke_pending %}
-              <button type="button" class="btn btn-small btn-danger" disabled title="Revoke submitted, waiting on Certify's status-list batch job, can take up to a minute">{{ icon('clock', 13) }} Revoking…</button>
-              {% elif not vc.revoked and vc.revocable %}
-              <form method="post" action="/registrar/students/{{ s.id }}/{{ degree.degreeId }}/transcripts/revoke"
-                    onsubmit="if (!confirm('Revoke this transcript VC for {{ s.fullName }} ({{ degree.level }}: {{ degree.academicProgram }})? This cannot be undone, and can take up to a minute to show as Revoked here.')) return false;
-                              var btn = this.querySelector('button'); btn.disabled = true; btn.textContent = 'Revoking…';">
-                <input type="hidden" name="credential_id" value="{{ vc.credentialId }}">
-                <button type="submit" class="btn btn-small btn-danger">{{ icon('trash', 13) }} Revoke</button>
-              </form>
-              {% elif not vc.revoked %}
-              <span class="subtitle">not revocable (issued before revocation was enabled)</span>
-              {% endif %}
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-      {% else %}
-      {% if awaiting_claim %}
-      <p class="subtitle" style="margin:0.5rem 0;">No transcript VCs issued yet. Approved, but nothing appears here until the student actually claims it in Inji Web. Approving again won't call Certify or speed that up.</p>
-      {% else %}
-      <p class="subtitle" style="margin:0.5rem 0;">No transcript VCs issued yet.</p>
-      {% endif %}
-      {% endif %}
-      {% if awaiting_claim and vcs %}
-      <p class="subtitle" style="margin:0.5rem 0;">New transcript approved. It appears in the table above once the student claims it in Inji Web.</p>
-      {% endif %}
-      {% if pending_request %}
-      <p class="subtitle" style="margin:0.5rem 0 0;">A request is already pending. Approve or reject it above.</p>
-      {% elif not awaiting_claim and not active_vc %}
-      <form method="post" action="/registrar/students/{{ s.id }}/{{ degree.degreeId }}/reissue">
-        <button type="submit" class="btn btn-small">{{ icon('plus-circle', 13) }} Issue without request</button>
-      </form>
-      {% endif %}
-      </div>
-    </details>
-    {% endfor %}
-  </details>
+  <h2 class="section-heading">{{ icon('shield-check', 15) }} Issued credentials</h2>
+  <form method="get" action="/registrar" class="search">
+    <label>Search by
+      <select name="field">
+        {% for f in searchable_fields %}
+        <option value="{{ f }}"{% if f == field %} selected{% endif %}>{{ f }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <input type="text" name="value" value="{{ value }}" required>
+    <button type="submit" class="btn btn-small">Search</button>
+  </form>
+  <p class="subtitle">The search matches the exact value: no partial or case-insensitive matches.</p>
+  {% if search_error %}
+  <p class="error">{{ search_error }}</p>
+  {% endif %}
+  {% if certify_error %}
+  <p class="error">Couldn't reach Certify, so nothing was searched. This doesn't mean the student has no credentials. Try again in a minute. ({{ certify_error }})</p>
+  {% endif %}
+  {% if certify_refused %}
+  <p class="error">Certify answered the search with an error, so nothing is listed. This doesn't mean the student has no credentials. Certify's answer: {{ certify_refused }}</p>
+  {% endif %}
+  {% if results == [] %}
+  <p class="error">Certify publishes no ldp_vc credential configuration, so there is nothing to search.</p>
+  {% elif results %}
+  <p class="filter"><label>Filter by credential ID
+    <input type="text" id="credential-filter" autocomplete="off" placeholder="part of a credential ID"></label></p>
+  <style>
+    table.sortable th[data-sortable] { cursor: pointer; user-select: none; }
+    table.sortable th[aria-sort="ascending"]::after { content: " \25B2"; }
+    table.sortable th[aria-sort="descending"]::after { content: " \25BC"; }
+  </style>
+  {% for table in results %}
+  <h3 class="configuration">{{ table.name }}</h3>
+  {% if table.rows %}
+  <table class="sortable">
+    <thead>
+      <tr>
+        <th data-sortable>Credential ID</th>
+        <th data-sortable>Issued</th>
+        <th data-sortable>State</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for vc in table.rows %}
+      <tr>
+        <td><code class="credential-id">{{ vc.credentialId }}</code></td>
+        <td data-sort="{{ vc.issueDate|ledger_time|sort_value }}">{{ vc.issueDate|ledger_time|local_time }}</td>
+        <td>
+          {% if vc.state == REVOKED %}
+          <span class="badge badge-rejected">{{ icon('x-circle', 13) }} Revoked</span>
+          {% elif vc.state == ACTIVE %}
+          <span class="badge badge-approved">{{ icon('check-circle', 13) }} Active</span>
+          {% else %}
+          <span class="badge">Not revocable</span>
+          {% endif %}
+        </td>
+        <td class="actions">
+          {% if vc.state in (ACTIVE, REVOKED) %}
+          {% set revoking = vc.state == ACTIVE %}
+          <form method="post" action="/registrar/credentials/status"
+                onsubmit="return confirm('{{ 'Revoke' if revoking else 'Restore' }} this credential? Verifiers will {{ 'reject' if revoking else 'accept' }} it from the next minute mark.')">
+            <input type="hidden" name="credential_id" value="{{ vc.credentialId }}">
+            <input type="hidden" name="status_list" value="{{ vc.statusListCredentialUrl }}">
+            <input type="hidden" name="status_index" value="{{ vc.statusListIndex }}">
+            <input type="hidden" name="status_purpose" value="{{ vc.statusPurpose }}">
+            <input type="hidden" name="field" value="{{ field }}">
+            <input type="hidden" name="value" value="{{ value }}">
+            <button type="submit" name="action" value="{{ 'revoke' if revoking else 'restore' }}" class="btn btn-small{% if revoking %} btn-danger{% endif %}">{{ 'Revoke' if revoking else 'Restore' }}</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="subtitle">Found nothing: no {{ table.name }} has {{ field }} equal to "{{ value }}".</p>
+  {% endif %}
   {% endfor %}
+  <script>
+    // Sorting and filtering work on the rows already on the page: nothing goes back to the server.
+    (function () {
+      var tables = document.querySelectorAll('table.sortable');
+      Array.prototype.forEach.call(tables, function (table) {
+        Array.prototype.forEach.call(table.querySelectorAll('th[data-sortable]'), function (th) {
+          th.addEventListener('click', function () {
+            var col = th.cellIndex;
+            var asc = th.getAttribute('aria-sort') !== 'ascending';
+            Array.prototype.forEach.call(table.querySelectorAll('th'), function (h) { h.removeAttribute('aria-sort'); });
+            th.setAttribute('aria-sort', asc ? 'ascending' : 'descending');
+            var body = table.tBodies[0];
+            var key = function (tr) { var td = tr.cells[col]; return td.getAttribute('data-sort') || td.textContent.trim(); };
+            var rows = Array.prototype.slice.call(body.rows);
+            rows.sort(function (a, b) { var x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * (asc ? 1 : -1); });
+            rows.forEach(function (tr) { body.appendChild(tr); });
+          });
+        });
+      });
+      document.getElementById('credential-filter').addEventListener('input', function (e) {
+        var text = e.target.value.trim();
+        Array.prototype.forEach.call(document.querySelectorAll('table.sortable tbody tr'), function (tr) {
+          tr.hidden = tr.querySelector('.credential-id').textContent.indexOf(text) === -1;
+        });
+      });
+    })();
+  </script>
+  {% endif %}
 </div>
 
 <details class="card">
@@ -176,7 +201,7 @@
           <span class="badge badge-rejected">{{ icon('x-circle', 13) }} Rejected</span>
           {% endif %}
         </td>
-        <td>{{ row.decided_at|bkk }}</td>
+        <td>{{ row.decided_at|local_time }}</td>
       </tr>
       {% endfor %}
     </tbody>
